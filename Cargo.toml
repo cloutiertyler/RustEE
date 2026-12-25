@@ -1,0 +1,50 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/app",
+    "crates/bink",
+    "crates/db",
+    "crates/game",
+    "crates/lan",
+    "crates/lockstep",
+    "crates/model",
+    "crates/platform",
+    "crates/random_map",
+    "crates/render",
+    "crates/rts_engine",
+    "crates/scenario",
+    "crates/sound",
+    "crates/ssa",
+    "crates/tai",
+    "crates/texture",
+    "crates/view",
+    "crates/world_builder",
+    "crates/xtask",
+]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/cloutiertyler/RustEE"
+publish = false
+rust-version = "1.85"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+cast_possible_truncation = "warn"
+large_stack_arrays = "warn"
+too_many_lines = "warn"
+
+# Tests, clippy and day-to-day builds use the dev profile, lightly optimised: it builds
+# incrementally and runs the simulation's tests quickly. Assertions and overflow
+# checks stay on, as in release.
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+debug = false
+overflow-checks = true

@@ -1,0 +1,20 @@
+# The project's commands are cargo subcommands backed by crates/xtask.
+[alias]
+xtask = "run --quiet --release --package xtask --"
+ssa = "xtask ssa"
+db = "xtask db"
+mac-app = "xtask mac-app"
+# The game itself, always built in release: a debug build draws a fraction as fast.
+game = "run --quiet --release --package app --"
+
+# Windows gives a program's main thread 1 MiB of stack, where macOS and Linux give 8: the game
+# keeps large fixed-capacity state on the stack, so every binary takes the 8 MiB the others have.
+# The C runtime is linked in: the game's program is copied to PCs that never had Visual C++'s
+# redistributable, where a program that wants `vcruntime140.dll` does not start.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "link-arg=/STACK:8388608", "-C", "target-feature=+crt-static"]
+
+# Test threads need more stack than the default 2 MiB in the dev profile (opt-level 1): the
+# lockstep play tests step through large frames.
+[env]
+RUST_MIN_STACK = "67108864"

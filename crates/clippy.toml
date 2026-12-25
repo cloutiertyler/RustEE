@@ -1,0 +1,3 @@
+# A hard limit of 200 lines per function (TigerStyle's is 70). Raised from 100 on 2026-12-14 so
+# a port of one long function of the original can stay one function, readable beside it.
+too-many-lines-threshold = 200

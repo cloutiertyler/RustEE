@@ -1,0 +1,18 @@
+[package]
+name = "rts_engine"
+version = "0.1.0"
+description = "The real-time strategy engine under the game: deterministic numbers, randomness, time, the map and pathfinding. no_std, no allocation"
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+# Part of the deterministic simulation: it may depend only on crates marked the same way
+# (checked by `cargo test`, tools/xtask/src/cordon.rs).
+[package.metadata.empire-earth]
+deterministic = true
+
+[dependencies]
+scenario = { path = "../scenario" }
+
+[lints]
+workspace = true

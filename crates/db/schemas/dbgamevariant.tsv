@@ -1,0 +1,47 @@
+offset	type	name	evidence
+0x0	text:100	name	data: NUL-terminated name matching the GameVariant names in converteroutput.log (Standard, Tournament, Scenarios)
+0x64	id	id	data: unique (5, 2, 1); converteroutput.log lists GameVariant[0..2] in ascending order of this value
+0x68	i32	index	FUN_0040f5fc (dbgamevariant loader) keeps a record only when this is not negative and copies it to EEGameVariant+0x70; data: equals the record position
+0x6c	f32	unit_set_01_factor	FUN_0040f5fc copies the ten floats at 0x6c + 8k to EEGameVariant+0x4 + 4k; FUN_0040f834 returns the factor of the first slot whose unit set (next word) contains the given unit type, and FUN_0052f327, FUN_005564fb and part-038 pass the result to FUN_00638c1b per unit; data: -0.5, -0.7, -0.4 or 0
+0x70	ref:dbunitset	unit_set_01	FUN_0040f5fc copies the ten ints at 0x70 + 8k to EEGameVariant+0x48 + 4k; FUN_0040f834 ignores a slot unless this is positive, else looks the set up with FUN_0040dd73 and tests membership with FUN_0052bfa4; refers to dbunitset by position, -1 = none
+0x74	f32	unit_set_02_factor	as unit_set_01_factor, slot 2
+0x78	ref:dbunitset	unit_set_02	as unit_set_01, slot 2
+0x7c	f32	unit_set_03_factor	as unit_set_01_factor, slot 3
+0x80	ref:dbunitset	unit_set_03	as unit_set_01, slot 3
+0x84	f32	unit_set_04_factor	as unit_set_01_factor, slot 4
+0x88	ref:dbunitset	unit_set_04	as unit_set_01, slot 4
+0x8c	f32	unit_set_05_factor	as unit_set_01_factor, slot 5
+0x90	ref:dbunitset	unit_set_05	as unit_set_01, slot 5
+0x94	f32	unit_set_06_factor	as unit_set_01_factor, slot 6
+0x98	ref:dbunitset	unit_set_06	as unit_set_01, slot 6
+0x9c	f32	unit_set_07_factor	as unit_set_01_factor, slot 7
+0xa0	ref:dbunitset	unit_set_07	as unit_set_01, slot 7
+0xa4	f32	unit_set_08_factor	as unit_set_01_factor, slot 8
+0xa8	ref:dbunitset	unit_set_08	as unit_set_01, slot 8
+0xac	f32	unit_set_09_factor	as unit_set_01_factor, slot 9
+0xb0	ref:dbunitset	unit_set_09	as unit_set_01, slot 9
+0xb4	f32	unit_set_10_factor	as unit_set_01_factor, slot 10
+0xb8	ref:dbunitset	unit_set_10	as unit_set_01, slot 10
+0xbc	f32	delivered_resource_factor	FUN_0040f5fc copies it to EEGameVariant+0x2c; FUN_0062f4d3 (drop-off) credits round(load x this) to the player (notes/economy.md 2.4); data: 1.0 in all three variants
+0xc0	f32	epoch_advance_factor	copied to EEGameVariant+0x30; EETechTreeEpoch::virtual_3 multiplies the epoch node value by it before EETechTreeNode::virtual_3
+0xc4	f32	gather_time_factor	FUN_0040f5fc copies it to EEGameVariant+0x34; FUN_0061029e (gather begins) and EEUGGather::virtual_29 (00611801) multiply the gather period by it for every resource except stone (notes/economy.md 2.3); data: 1.66 Standard, 1.0 Tournament and Scenarios
+0xc8	i32	building_morale_bonus	copied to EEGameVariant+0x74; EEAEMoraleFromBuildings::EEAEMoraleFromBuildings adds it to the area effect amount
+0xcc	i32	name_string_id	copied to EEGameVariant+0x78; FUN_005ce77d lists the string of each variant whose 0x10c flag is 1; data: 31254, 31255, 0
+0xd0	f32	epoch_advance_factor_same_epoch	copied to EEGameVariant+0x38; EETechTreeEpoch::virtual_3 also multiplies by it when the two epoch counters it compares (+0x4e4, +0x4e8) are equal
+0xd4	f32	epoch_advance_factor_one_epoch_apart	copied to EEGameVariant+0x3c; EETechTreeEpoch::virtual_3 also multiplies by it when those counters differ by one
+0xd8	f32	bonus_unit_set_factor	copied to EEGameVariant+0x40; EETechTreeNode::virtual_3 multiplies its value by it when the node's unit type is in bonus_unit_set
+0xdc	ref:dbunitset	bonus_unit_set	copied to EEGameVariant+0x7c; EETechTreeNode::virtual_3 looks it up with FUN_0040dd73 and tests the node's unit type with FUN_0052bfa4; refers to dbunitset by position
+0xe0	f32	calamity_damage_factor	copied to EEGameVariant+0x44; EECCEarthquake::Update 004aa743 multiplies the earthquake's damage by it (notes/calamities.md 4.2); data: 2.86 Standard and Scenarios, 1.0 Tournament
+0xe4	i32	unread_0xe4	FUN_0040f5fc copies the words up to 0xe0 and the byte at 0x10c; data: 0 in all three records [unread]
+0xe8	i32	unread_0xe8	as unread_0xe4 [unread]
+0xec	i32	unread_0xec	as unread_0xe4 [unread]
+0xf0	i32	unread_0xf0	as unread_0xe4 [unread]
+0xf4	i32	unread_0xf4	as unread_0xe4 [unread]
+0xf8	i32	unread_0xf8	as unread_0xe4 [unread]
+0xfc	i32	unread_0xfc	as unread_0xe4 [unread]
+0x100	i32	unread_0x100	as unread_0xe4 [unread]
+0x104	i32	unread_0x104	as unread_0xe4 [unread]
+0x108	i32	unread_0x108	as unread_0xe4 [unread]
+0x10c	bool8	listed	copied to EEGameVariant+0x80; FUN_005ce77d lists a variant only when this byte is 1; data: 0 only for Scenarios
+0x10d	pad:3	padding_0x10d	FUN_0040f5fc copies no byte of it; alignment after the byte field before it, up to the next word; data: 0 in every record [padding]
+0x110	i32	unread_0x110	as unread_0xe4 [unread]

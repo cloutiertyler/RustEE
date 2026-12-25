@@ -1,0 +1,16 @@
+offset	type	name	evidence
+0x0	i32	converter_number	FUN_004d070e reads from the id (0x4) on; data: 0 to 130, not the record position [unread]
+0x4	id	id	FUN_004d070e (dbcpbehavior loader) copies each record with this > 0 to DAT_008cfa80 + this * 0x38, so it is the attribute number; EESETSETSetAIAttribute::ShowControls names attribute N with string 28000 + N; data: unique, equals the record position
+0x8	i32	first_minimum	FUN_0057d409 (Set AI Attribute effect controls) uses 0x8/0xc as the range of the first slider and hides it when they are equal
+0xc	i32	first_maximum	see first_minimum
+0x10	i32	first_default	EEComputerPlayer setup (FUN_00431697, part-006 ~3300) copies this word of many attributes into the computer player (for example attribute 1 and 2 to +0xd2c and +0xd0c); paired with 0x1c
+0x14	i32	second_minimum	FUN_0057d409 uses 0x14/0x18 as the range of the second slider and hides it when they are equal
+0x18	i32	second_maximum	see second_minimum
+0x1c	i32	second_default	EEComputerPlayer setup (FUN_00431697) copies it into the computer player (attribute 4 times 60000, so in minutes there; attribute 19 to +0xcf4 beside its 0x10 at +0xcf8)
+0x20	i32	unread_0x20	FUN_004d070e copies nothing between second_default (0x1c) and third_minimum (0x24); data: -1 or 0 [unread]
+0x24	i32	third_minimum	FUN_0057d409 uses 0x24/0x28 as the range of the third slider and hides it when they are equal
+0x28	i32	third_maximum	see third_minimum
+0x2c	i32	third_divisor	FUN_0057d409 divides the third slider value by this (treating 0 as 1) for display and EESETSETSetAIAttribute::ReadControls stores slider / this as the float at effect +0x110
+0x30	f32	third_default	the float counterpart of the third slider; FUN_004d070e squares it for attribute 48 at load (a distance compared squared), and EEComputerPlayer setup copies it (DAT_008d0530) to +0xc40
+0x34	bool8	editor_visible	EESETSETSetAIAttribute::ShowControls lists attribute N in the combo box only when this byte is 1; the other three bytes hold garbage (0x1001, 0xff000000)
+0x35	pad:3	padding_0x35	FUN_004d070e reads no byte of it; the record ends in a byte field, and the record is padded to a whole word; data: nonzero in 1 or more of the 124 records (such as 0x10, 0xff), values the converter left there [padding]

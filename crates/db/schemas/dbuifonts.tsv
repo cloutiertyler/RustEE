@@ -1,0 +1,13 @@
+offset	type	name	evidence
+0x0	text:100	name	UIFontTable::Create skips records whose name is empty; data: names matching the Fonts table in converteroutput.log (Arial 14, Tahoma 12 - Bold, ...)
+0x64	i32	converter_number	data: 0 to 67, 58 distinct values [unread: UIFontTable::Create (Low-Level Engine.dll 1006f039) reads the record and not this word; notes/databases.md 3]
+0x68	i32	unread_0x68	data: -1 to 60, 58 distinct values [unread: UIFontTable::Create (Low-Level Engine.dll 1006f039) reads the record and not this word; notes/databases.md 3]
+0x6c	i32	face_name_string_id	UIFontTable::Create passes it to UResourceFile::GetString to get the typeface name (data: 1 for Arial, 2 Times New Roman, 3 Courier New, 4 Tahoma by record name)
+0x70	i32	height_pixels	UIFontTable::GetFont passes it to FindOrCreateFont as the size, which GEFont gives to CreateFontA as the negated character height (data: matches the size in each name)
+0x74	i32	quality	passed to FindOrCreateFont as the quality; GEFont maps 2 to antialiased and 0 to default CreateFontA quality (data: 0 only in the Low Quality fonts)
+0x78	bool8	bold	UIFontTable::Create sets style bit 1, which GEFont turns into CreateFontA weight 700 (data: the Bold fonts)
+0x79	bool8	italic	UIFontTable::Create sets style bit 2, which GEFont passes as CreateFontA italic
+0x7a	bool8	underline	UIFontTable::Create sets style bit 4, which GEFont passes as CreateFontA underline (data: Arial 12 - Underline)
+0x7b	bool8	shadow	UIFontTable::Create sets style bit 0x10; data: set exactly in the fonts named Shadow
+0x7c	bool8	style_bit_8	UIFontTable::Create (Low-Level Engine.dll 1006f039) sets bit 8 of the font's style from the byte; GEFont::GEFont (1002711c) uses bits 1, 2 and 4 only and nothing calls GetFontStyle, so it changes nothing; data: 0 in all; the other bytes hold 0xffffff00 residue in two records
+0x7d	pad:3	padding_0x7d	UIFontTable::Create (Low-Level Engine.dll 1006f039) reads no byte of it; the record ends in a byte field, and the record is padded to a whole word; data: nonzero in 4 or more of the 61 records (such as 0xff), values the converter left there [padding]

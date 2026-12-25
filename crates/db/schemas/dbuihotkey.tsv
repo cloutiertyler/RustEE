@@ -1,0 +1,8 @@
+offset	type	name	evidence
+0x0	i32	converter_number	UIHotKey::CreateHotKeys (Low-Level Engine.dll 10075139) reads from the id (0x4) on; data: 0 to 27 [unread; notes/databases.md 3]
+0x4	id	id	UIHotKey::CreateHotKeys skips records where it is negative; data: equals the record's position (HotKey table in converteroutput.log), -1 in the empty first slot
+0x8	text:100	name	data: key names matching the HotKey table in converteroutput.log (A key ... Z key)
+0x6c	i32	modifier_key_1	CreateHotKeys translates it with gISKeyboard and adds ISKeyboard::ComputeModifierState to the modifier mask; 0x7fff means none
+0x70	i32	modifier_key_2	as modifier_key_1
+0x74	i32	modifier_key_3	as modifier_key_1
+0x78	i32	key_code	CreateHotKeys translates it with gISKeyboard into the hot key's main key; data: DirectInput scan codes (30 for A, 48 for B)

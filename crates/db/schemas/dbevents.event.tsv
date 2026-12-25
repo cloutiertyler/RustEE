@@ -1,0 +1,4 @@
+offset	type	name	evidence
+0x0	text:100	name	FUN_005b9f42 (dbevents loader) reads it into a 100-byte stack buffer and discards it; data: NUL-terminated names such as "Human Anatomy Researched", all zero in empty records
+0x64	i32	database_id	FUN_005b9f42 stores it in the event entry (+0xc of each 16-byte entry at DAT_0093b1b8) and no code reads it back; data: unique 101..718 over the 280 non-empty events, 0 in empty ones; matches EventID in the EventDetails section of converteroutput.log (EffectID there is the effect database_id)
+0x68	u32	effect_count	FUN_005b9f42 stores it as the length of the effect list that follows the record and allocates that many u32s; FUN_005ba072 (run an event) and FUN_005bb475 and EETechTreeNode::virtual_5 loop over that many effects; data: 0..52

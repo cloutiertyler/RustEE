@@ -1,0 +1,38 @@
+offset	type	name	evidence
+0x0	text:100	name	FUN_004d67ce (dbupgrade loader, 0xf0-byte reads); data: matches the Upgrade names in converteroutput.log
+0x64	f32	attack_increase_fraction	FUN_004d67ce copies this into the EEUpgrade pair for stat 1 (EEUpgrade+8+8*stat); FUN_00626fb0 multiplies the unit's base stat (FUN_00626834) by this (0 means the default 0.1), FUN_00627030 (via FUN_0062695f and the applier after it) adds it per level to unit stats; stat 1 adjusts unit stats +0xd8, the attack
+0x68	f32	hit_points_increase_fraction	the increase fraction of stat 9, hit points (FUN_004d67ce, notes/economy.md 6.2); 0 means the default 0.1
+0x6c	f32	speed_increase_fraction	FUN_004d67ce copies this into the EEUpgrade pair for stat 14, speed (notes/economy.md 6.2; read as hit points before)
+0x70	f32	range_increase_fraction	FUN_004d67ce copies this into the EEUpgrade pair for stat 11; FUN_00626fb0 multiplies the unit's base stat (FUN_00626834) by this (0 means the default 0.1), FUN_00627030 (via FUN_0062695f and the applier after it) adds it per level to unit stats; stat 11 adjusts unit stats +0x9c, the attack range
+0x74	f32	shock_armor_increase_fraction	FUN_004d67ce copies this into the EEUpgrade pair for stat 7; FUN_00626fb0 multiplies the unit's base stat (FUN_00626834) by this (0 means the default 0.1), FUN_00627030 (via FUN_0062695f and the applier after it) adds it per level to unit stats; stat 7 adjusts unit stats +0xe0, the armor the damage code subtracts for weapon type 0 (Shock)
+0x78	f32	arrow_armor_increase_fraction	FUN_004d67ce copies this into the EEUpgrade pair for stat 2; FUN_00626fb0 multiplies the unit's base stat (FUN_00626834) by this (0 means the default 0.1), FUN_00627030 (via FUN_0062695f and the applier after it) adds it per level to unit stats; stat 2 adjusts unit stats +0xe4, armor against weapon type 1 (Arrow)
+0x7c	f32	pierce_armor_increase_fraction	LoadUpgrades (004d67ce, 004d6884..004d68b7) copies this to EEUpgrade+0x38, stat 6's increase fraction (notes/economy.md 6.2); read in stat order before 2026-12-22, which gave each to the next stat
+0x80	f32	gun_armor_increase_fraction	LoadUpgrades (004d67ce, 004d6884..004d68b7) copies this to EEUpgrade+0x20, stat 3's increase fraction (notes/economy.md 6.2); read in stat order before 2026-12-22, which gave each to the next stat
+0x84	f32	laser_armor_increase_fraction	LoadUpgrades (004d67ce, 004d6884..004d68b7) copies this to EEUpgrade+0x28, stat 4's increase fraction (notes/economy.md 6.2); read in stat order before 2026-12-22, which gave each to the next stat
+0x88	f32	missile_armor_increase_fraction	LoadUpgrades (004d67ce, 004d6884..004d68b7) copies this to EEUpgrade+0x30, stat 5's increase fraction (notes/economy.md 6.2); read in stat order before 2026-12-22, which gave each to the next stat
+0x8c	f32	mana_increase_fraction	stat 8's fraction (notes/economy.md 6.2; stat 8 is flight time, or the mana maximum for a class without one)
+0x90	f32	morale_increase_fraction	stat 10's fraction (notes/economy.md 6.2; stat 8 is flight time, or the mana maximum for a class without one)
+0x94	f32	area_effect_increase_fraction	stat 0's fraction (notes/economy.md 6.2; stat 8 is flight time, or the mana maximum for a class without one)
+0x98	f32	transport_capacity_increase_fraction	stat 15 (transport capacity, class +0x54c)'s fraction (notes/economy.md 6.2; stat 8 is flight time, or the mana maximum for a class without one)
+0x9c	f32	attack_cost_fraction	FUN_004d67ce copies this into the EEUpgrade pair for stat 1 (EEUpgrade+4+8*stat); EEComputerPlayer::virtual_44 multiplies the unit's resource costs by this times the upgrade level
+0xa0	f32	hit_points_cost_fraction	the cost fraction of stat 9, hit points (notes/economy.md 6.2)
+0xa4	f32	speed_cost_fraction	the cost fraction of stat 14, speed (notes/economy.md 6.2; read as hit points before)
+0xa8	f32	range_cost_fraction	FUN_004d67ce copies this into the EEUpgrade pair for stat 11; EEComputerPlayer::virtual_44 multiplies the unit's resource costs by this times the upgrade level
+0xac	f32	shock_armor_cost_fraction	FUN_004d67ce copies this into the EEUpgrade pair for stat 7; EEComputerPlayer::virtual_44 multiplies the unit's resource costs by this times the upgrade level
+0xb0	f32	arrow_armor_cost_fraction	FUN_004d67ce copies this into the EEUpgrade pair for stat 2; EEComputerPlayer::virtual_44 multiplies the unit's resource costs by this times the upgrade level
+0xb4	f32	pierce_armor_cost_fraction	LoadUpgrades (004d67ce, 004d6884..004d68b7) copies this to EEUpgrade+0x34, stat 6's cost fraction (notes/economy.md 6.2); read in stat order before 2026-12-22, which gave each to the next stat
+0xb8	f32	gun_armor_cost_fraction	LoadUpgrades (004d67ce, 004d6884..004d68b7) copies this to EEUpgrade+0x1c, stat 3's cost fraction (notes/economy.md 6.2); read in stat order before 2026-12-22, which gave each to the next stat
+0xbc	f32	laser_armor_cost_fraction	LoadUpgrades (004d67ce, 004d6884..004d68b7) copies this to EEUpgrade+0x24, stat 4's cost fraction (notes/economy.md 6.2); read in stat order before 2026-12-22, which gave each to the next stat
+0xc0	f32	missile_armor_cost_fraction	LoadUpgrades (004d67ce, 004d6884..004d68b7) copies this to EEUpgrade+0x2c, stat 5's cost fraction (notes/economy.md 6.2); read in stat order before 2026-12-22, which gave each to the next stat
+0xc4	f32	mana_cost_fraction	stat 8's fraction (notes/economy.md 6.2; stat 8 is flight time, or the mana maximum for a class without one)
+0xc8	f32	morale_cost_fraction	stat 10's fraction (notes/economy.md 6.2; stat 8 is flight time, or the mana maximum for a class without one)
+0xcc	f32	repair_rate_cost_fraction	FUN_004d67ce copies this into the EEUpgrade pair for stat 12, the repair rate (EEUpgrade+0x64 = +4+8*12, notes/economy.md 6.2), beside the other stats' cost fractions; stat 12 is never offered (FUN_00555575 refuses it); 0 in every record
+0xd0	f32	area_effect_cost_fraction	stat 0's fraction (notes/economy.md 6.2; stat 8 is flight time, or the mana maximum for a class without one)
+0xd4	f32	transport_capacity_cost_fraction	stat 15 (transport capacity, class +0x54c)'s fraction (notes/economy.md 6.2; stat 8 is flight time, or the mana maximum for a class without one)
+0xd8	i32	maximum_level	the upgrade's maximum level (+0x84), levels starting at 1, so 2 allows two purchases a stat (notes/economy.md 6.2)
+0xdc	i32	unread_0xdc	FUN_004d67ce copies the fields on both sides of it and not this word; data: 0 to 411, 69 values [unread]
+0xe0	id	id	FUN_004d67ce creates an EEUpgrade only when this is not negative and stores entries by record position; the constructor at 0061c35b (EEUnitClass::EEUnitClass) looks its upgrade up by position from a record field (+0x238); data: equals the position 0..68
+0xe4	i32	unread_0xe4	as unread_0xdc; data: 0 to 475 [unread]
+0xe8	i32	unread_0xe8	as unread_0xdc; data: 0 to 13 [unread]
+0xec	bool8	repair_rate_increases	FUN_004d67ce sets stat 12's increase fraction (EEUpgrade+0x68) to 1.0 when this byte is 1, else 0, the only stat whose increase comes from a flag rather than a float; stat 12 is never offered (FUN_00555575); 0 in every record
+0xed	pad:3	padding_0xed	FUN_004d67ce reads no byte of it; the record ends in a byte field, and the record is padded to a whole word; data: 0 in every record [padding]

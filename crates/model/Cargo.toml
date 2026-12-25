@@ -1,0 +1,18 @@
+[package]
+name = "model"
+version = "0.1.0"
+description = "Empire Earth's models (.cem): meshes, levels of detail, materials, frames. no_std, no allocation"
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+# Part of the deterministic simulation (the projectiles' physical models, `game::models`): it
+# may depend only on crates marked the same way (checked by `cargo test`,
+# tools/xtask/src/cordon.rs).
+[package.metadata.empire-earth]
+deterministic = true
+
+[dependencies]
+
+[lints]
+workspace = true

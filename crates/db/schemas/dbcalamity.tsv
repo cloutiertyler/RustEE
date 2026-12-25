@@ -1,0 +1,43 @@
+offset	type	name	evidence
+0x0	text:96	name	data: NUL-terminated name matching the Calamity Table names in converteroutput.log by position (Volcano, Earthquake, ...); the buffer must end before the float at 0x64, and 0x60 holds stray bytes in one record
+0x60	u32	unread_0x60	the name buffer ends at 0x60 (96 bytes); FUN_004a8b09's classes copy nothing from this word (notes/calamities.md 2.2); data: stray bytes in one record, else 0 [unread]
+0x64	f32	factor_1	the first per-kind float the subclass inits read (notes/calamities.md 4): the plague's and fire's spread radius in tiles (functor slot 4; 0.9 plague, 4.3 fire), the earthquake's first shake strength, the hurricane's damage radius
+0x68	f32	factor_2	per kind: the plague's and fire's spread chance per second (functor slot 5, 0.1; FUN_004aef93 multiplies it by the seconds since the last spread), the earthquake's second shake strength
+0x6c	f32	factor_3	per kind: EECCEarthquake::InitializeFromData (004aa312) copies it to class +0x5c, the minimum shake strength FUN_004aa409 uses in place of factor_1 when the instance flag +0x8c is set; data: 0.05 for the earthquake, 0 elsewhere
+0x70	f32	factor_4	per kind: EECCEarthquake::InitializeFromData copies it to class +0x54, the strength FUN_004aa409 (shake) and FUN_004aa4e7 (sound volume, clamped to 0..1) use in place of factor_2 when the instance flag +0x8c is set; data: 0.3 for the earthquake, 0 elsewhere
+0x74	i32	unread_0x74	not among the fields the calamity classes copy (notes/calamities.md 2.2 and 4); data: 0 in all records [unread]
+0x78	f32	cast_range	FUN_004a87b0 rounds it into class +0x1c, the cast range in tiles; EEUGCastCalamity's in-range test adds the prophet's own range for dbunitset 145 (notes/calamities.md 2.2, 3.2); data: 0 for the prophets' calamities
+0x7c	id	id	data: unique 127..149, one per record
+0x80	i32	index	EECalamityManager_cpp_004a8b09 (dbcalamity loader) creates no calamity class for a negative value; FUN_004a87b0 (EECalamityClass init from record) copies it to class+0x18; data: equals the record position
+0x84	i32	kind	EECalamityManager_cpp_004a8b09 picks the EECalamityClass subclass to construct from it (3, 4, 7, 8, 9, 10, 13..17, each a different class size); FUN_004a87b0 copies it to class+0x8, and the subclass init for one class tests it against 0x13
+0x88	i32	unread_0x88	not among the fields the calamity classes copy; data: 0 to 3 [unread]
+0x8c	i32	duration	FUN_004a87b0 stores it as a float at class+0x4; EECalamityClass::virtual_17 adds the elapsed amount to the instance's running total (+0x68) and reports completion (7) once the total reaches it; data: 1..300000, mostly thousands (milliseconds is likely)
+0x90	i32	unread_0x90	not among the fields the calamity classes copy; data: 1 in all records [unread]
+0x94	ref:dbgfxeffects	first_graphic_effect	the subclass inits that call FUN_004a87b0 (part-016) pass it to FUN_00404c83, which indexes the graphic-effect list filled by FUN_004d1340 from dbgfxeffects; refers to dbgfxeffects by position
+0x98	ref:dbgfxeffects	second_graphic_effect	as first_graphic_effect, for the second effect the subclass loads
+0x9c	ref:dbgfxeffects	third_graphic_effect	as first_graphic_effect, for the third effect (loaded by a few subclasses only)
+0xa0	i32	unread_0xa0	Time Warp's fourth graphic (EECCTimeWarp +0x34, made at its lift and put-back, 004ad00d); data: 0, 0x15 or 0xc9
+0xa4	i32	unread_0xa4	not among the fields the calamity classes copy; data: 0 in all records [unread]
+0xa8	i32	unread_0xa8	as unread_0xa4 [unread]
+0xac	i32	unread_0xac	as unread_0xa4 [unread]
+0xb0	ref:dbobjects:0	calamity_object	the object the subclass spawns (notes/calamities.md 4.3, 4.4): the hurricane's and storm's storm unit (182, 660; FUN_004aad83 creates it at the point for the caster's player), the volcano (366); EECCHurricane init 004aae81
+0xb4	i32	amount_1	the first of six per-kind values the subclass inits read (notes/calamities.md 4): the earthquake's shake falloff (5)
+0xb8	i32	amount_2	per kind: the earthquake's damage per pulse (30), scaled by dbgamevariant calamity_damage_factor (EECCEarthquake::Update 004aa638)
+0xbc	i32	amount_3	per kind: the earthquake's shake size (7)
+0xc0	i32	amount_4	per kind: the earthquake's shakes per second (20)
+0xc4	i32	amount_5	per kind: the earthquake's pulse in ms (700; EECCEarthquake::Update damages every time its accumulator passes it)
+0xc8	i32	amount_6	per kind: the earthquake's cracks (6; FUN_004aa0af lays them with two synchronized draws each)
+0xcc	bool8	unread_0xcc	FUN_004a87b0 copies no byte of it, and no instruction of the calamity code (004a6000 to 004acfff) has the displacement 0xcc [unread]; data: 1 in every record
+0xcd	bool8	water_only	EECCHurricane's placement test (slot 19, 004ab328) requires the tile's height below 0 when it is set; data: 1 for the hurricane
+0xce	bool8	unread_0xce	FUN_004a87b0 copies no byte of it, and no instruction of the calamity code (004a6000 to 004acfff) has the displacement 0xce [unread]; data: 0 in every record
+0xcf	bool8	unread_0xcf	FUN_004a87b0 copies no byte of it, and no instruction of the calamity code (004a6000 to 004acfff) has the displacement 0xcf [unread]; data: 0 in every record
+0xd0	bool8	unread_0xd0	FUN_004a87b0 copies no byte of it, and no instruction of the calamity code (004a6000 to 004acfff) has the displacement 0xd0 [unread]; data: 0 in every record
+0xd1	bool8	respects_immunity	FUN_004a87b0 copies it to class +0x25; EECalamityClass::virtual_15 refuses a cast into a calamity-immunity area only when it is set (notes/calamities.md 6); data: 1 for the prophets' calamities
+0xd2	pad:2	padding_0xd2	FUN_004a87b0 copies no byte of it, nor does any instruction of the calamity code (004a6000 to 004acfff) read it; alignment after the byte field before it, up to the next word; data: 0 in every record [padding]
+0xd4	ref:dbsounds.sound	sound	every subclass init passes it to FUN_00405a58, which indexes the sound list filled by FUN_004d4840 (EESoundObject per dbsounds record); refers to dbsounds by position, -1 = none
+0xd8	ref:dbsounds.sound	second_sound	EECCPlague::InitializeFromData also passes it to FUN_00405a58; refers to dbsounds by position, -1 = none
+0xdc	i32	power_cost	FUN_004a87b0 copies it to class +0x20 (slot 4); FUN_0060e411 subtracts it from the caster's power (+0x2d0) on a cast, and EEMCastCalamity::Execute requires at least it
+0xe0	ref:dbunitset	affected_unit_set	FUN_004a87b0 copies it to class +0x10; class slot 7 returns it and FUN_004a7618 tests a unit type against it; data: 101 all buildings for the earthquake
+0xe4	i32	name_string_id	FUN_004a87b0 (calamity class init) copies it to class +0x14; data: every value is the calamity's name in the language DLL's string table (9157 Firestorm, 9181 Plague, 9530 Time Warp, 9554 Battle Cry - 7 tile range, ...), 0 for the unnamed records
+0xe8	bool8	flag_class_0x24	FUN_004a87b0 copies the byte to the calamity class's +0x24 (notes/calamities.md 2.2), which nothing reads; data: 0 or 1 [unread]
+0xe9	pad:3	padding_0xe9	FUN_004a87b0 copies no byte of it, nor does any instruction of the calamity code (004a6000 to 004acfff) read it; alignment after the byte field before it, up to the next word; data: 0 in every record [padding]

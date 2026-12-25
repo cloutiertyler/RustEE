@@ -1,0 +1,23 @@
+[package]
+name = "random_map"
+version = "0.1.0"
+description = "Empire Earth's random maps: the engine's URandom, the .rmv script reader, and the generator. no_std, no allocation"
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+# Part of the deterministic simulation: every peer generates the same map from the same seed, so
+# it may depend only on crates marked the same way (checked by `cargo test`,
+# tools/xtask/src/cordon.rs).
+[package.metadata.empire-earth]
+deterministic = true
+
+[dependencies]
+db = { path = "../db" }
+rts_engine = { path = "../rts_engine" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+scenario = { path = "../scenario" }

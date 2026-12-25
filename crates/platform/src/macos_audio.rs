@@ -1,0 +1,768 @@
+//! Sound output on macOS through Core Audio's AudioQueue (AudioToolbox): signed 16-bit stereo,
+//! three buffers cycling. The queue's own thread calls back for each buffer as it empties; the
+//! callback refills it from the samples the game has pushed, silence where there are none, and
+//! hands it back.
+//!
+//! The queue names no device, so the system moves it to the new default output as headphones
+//! come and go. Should it stop all the same (`output_watch`), it is opened again on a thread of
+//! its own, since Core Audio can take its time while devices change, and the samples waiting
+//! play on. A queue whose device goes away takes no buffer again (a USB or Bluetooth output
+//! unplugged; `tests::an_output_whose_device_goes_away_moves_to_the_default` takes a real one
+//! away), so Core Audio's word that the device died, or that the default output changed, has the
+//! watch look again after a fifth of a second rather than a second.
+
+use crate::output_watch::Watch;
+use std::collections::VecDeque;
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, Once};
+use std::thread::JoinHandle;
+
+/// `AudioStreamBasicDescription`.
+#[repr(C)]
+struct Format {
+    sample_rate: f64,
+    format_id: u32,
+    format_flags: u32,
+    bytes_per_packet: u32,
+    frames_per_packet: u32,
+    bytes_per_frame: u32,
+    channels_per_frame: u32,
+    bits_per_channel: u32,
+    reserved: u32,
+}
+
+/// `AudioQueueBuffer`.
+#[repr(C)]
+struct QueueBuffer {
+    capacity: u32,
+    data: *mut c_void,
+    size: u32,
+    user_data: *mut c_void,
+    packet_description_capacity: u32,
+    packet_descriptions: *mut c_void,
+    packet_description_count: u32,
+}
+
+type Queue = *mut c_void;
+type Callback = extern "C" fn(*mut c_void, Queue, *mut QueueBuffer);
+
+#[link(name = "AudioToolbox", kind = "framework")]
+unsafe extern "C" {
+    fn AudioQueueNewOutput(
+        format: *const Format,
+        callback: Callback,
+        user_data: *mut c_void,
+        run_loop: *mut c_void,
+        run_loop_mode: *const c_void,
+        flags: u32,
+        queue: *mut Queue,
+    ) -> i32;
+    fn AudioQueueAllocateBuffer(queue: Queue, bytes: u32, buffer: *mut *mut QueueBuffer) -> i32;
+    fn AudioQueueEnqueueBuffer(
+        queue: Queue,
+        buffer: *mut QueueBuffer,
+        packets: u32,
+        descriptions: *const c_void,
+    ) -> i32;
+    fn AudioQueueStart(queue: Queue, start_time: *const c_void) -> i32;
+    fn AudioQueueDispose(queue: Queue, immediate: u8) -> i32;
+    fn AudioQueueSetProperty(queue: Queue, id: u32, data: *const c_void, size: u32) -> i32;
+    #[cfg(test)]
+    fn AudioQueuePause(queue: Queue) -> i32;
+}
+
+/// `AudioObjectPropertyAddress`.
+#[repr(C)]
+struct Address {
+    selector: u32,
+    scope: u32,
+    element: u32,
+}
+
+type Listener = extern "C" fn(u32, u32, *const Address, *mut c_void) -> i32;
+
+#[link(name = "CoreAudio", kind = "framework")]
+unsafe extern "C" {
+    fn AudioObjectGetPropertyData(
+        object: u32,
+        address: *const Address,
+        qualifier_size: u32,
+        qualifier: *const c_void,
+        size: *mut u32,
+        data: *mut c_void,
+    ) -> i32;
+    fn AudioObjectAddPropertyListener(
+        object: u32,
+        address: *const Address,
+        listener: Listener,
+        client_data: *mut c_void,
+    ) -> i32;
+    fn AudioObjectRemovePropertyListener(
+        object: u32,
+        address: *const Address,
+        listener: Listener,
+        client_data: *mut c_void,
+    ) -> i32;
+}
+
+/// `kAudioObjectSystemObject`, and the properties listened to: the default output
+/// (`kAudioHardwarePropertyDefaultOutputDevice`) and whether a device is still there
+/// (`kAudioDevicePropertyDeviceIsAlive`), in the global scope of the main element.
+const SYSTEM_OBJECT: u32 = 1;
+const DEFAULT_OUTPUT: u32 = u32::from_be_bytes(*b"dOut");
+const DEVICE_IS_ALIVE: u32 = u32::from_be_bytes(*b"livn");
+const SCOPE_GLOBAL: u32 = u32::from_be_bytes(*b"glob");
+/// `kAudioQueueProperty_CurrentDevice`: the unique id of the device a queue plays on.
+const QUEUE_CURRENT_DEVICE: u32 = u32::from_be_bytes(*b"aqcd");
+
+/// How many times Core Audio has said that the default output changed, and that a device an
+/// output of this process plays on went away. Statics, so that a word arriving late, from a
+/// listener as it is removed, still has somewhere to go.
+static DEFAULT_CHANGES: AtomicU64 = AtomicU64::new(0);
+static DEVICES_GONE: AtomicU64 = AtomicU64::new(0);
+
+/// The listener for both words, called on Core Audio's own thread with the counter it was added
+/// with (`counter`). After a word about the default output the next push looks at the output
+/// soon, in case the system did not move it. A device played on changes whether it is alive
+/// only as it goes, and then the next push opens the output again at once: a buffer or two the
+/// queue takes after its device went would otherwise count as playing.
+extern "C" fn heard(
+    _object: u32,
+    count: u32,
+    _addresses: *const Address,
+    client: *mut c_void,
+) -> i32 {
+    assert!(!client.is_null(), "added with its counter");
+    // SAFETY: the client data is one of the two static counters, `counter` gives them.
+    let counter = unsafe { &*client.cast_const().cast::<AtomicU64>() };
+    assert!(count >= 1, "a word names the property it is about");
+    counter.fetch_add(u64::from(count), Ordering::Relaxed);
+    0
+}
+
+/// The client data that has `heard` count in `counter`.
+fn counter(counter: &'static AtomicU64) -> *mut c_void {
+    let client = std::ptr::from_ref(counter).cast_mut().cast::<c_void>();
+    assert!(!client.is_null(), "a reference is never null");
+    assert!(
+        std::ptr::eq(counter, &DEFAULT_CHANGES) || std::ptr::eq(counter, &DEVICES_GONE),
+        "one of the two"
+    );
+    client
+}
+
+/// `property` of an object as a whole: the global scope, the main element.
+const fn global(property: u32) -> Address {
+    assert!(property != 0, "a property code is four characters, never nothing");
+    Address { selector: property, scope: SCOPE_GLOBAL, element: 0 }
+}
+
+/// The system's default output device, or none when it has none or will not say.
+fn default_output() -> Option<u32> {
+    let address = global(DEFAULT_OUTPUT);
+    let (mut device, mut size) = (0u32, 4u32);
+    // SAFETY: the system object has the property, whose value is an `AudioObjectID`, and
+    // `device` has the room `size` says.
+    let status = unsafe {
+        AudioObjectGetPropertyData(
+            SYSTEM_OBJECT,
+            &address,
+            0,
+            std::ptr::null(),
+            &mut size,
+            (&raw mut device).cast(),
+        )
+    };
+    assert!(size <= 4, "one device id");
+    assert!(status != 0 || size == 4, "a whole id when it answers");
+    assert!(status != 0 || device != SYSTEM_OBJECT, "a device, not the system");
+    (status == 0 && device != 0).then_some(device)
+}
+
+/// Listens, once for the process, for the default output to change. Without the word, the
+/// watch's second is the backstop.
+fn listen_for_default_output() {
+    static LISTENING: Once = Once::new();
+    LISTENING.call_once(|| {
+        let address = global(DEFAULT_OUTPUT);
+        assert_eq!(address.selector, DEFAULT_OUTPUT, "the system's property");
+        // SAFETY: a listener with the signature Core Audio calls and no client data; it is
+        // never removed, since the process listens for as long as it lives.
+        let status = unsafe {
+            AudioObjectAddPropertyListener(
+                SYSTEM_OBJECT,
+                &address,
+                heard,
+                counter(&DEFAULT_CHANGES),
+            )
+        };
+        if status != 0 {
+            eprintln!("Core Audio will not say when the default output changes ({status})");
+        }
+    });
+    assert!(LISTENING.is_completed(), "asked once, whatever the answer");
+}
+
+/// A device for an output to name rather than follow the default (a test's, which it takes
+/// away): its object id, and its unique id (a `CFStringRef`, alive while the output opens).
+#[derive(Debug, Clone, Copy)]
+struct Device {
+    id: u32,
+    unique_id: *const c_void,
+}
+
+/// `kAudioFormatLinearPCM` ('lpcm'), signed and packed.
+const LINEAR_PCM: u32 = u32::from_be_bytes(*b"lpcm");
+const SIGNED_PACKED: u32 = 4 | 8;
+/// Buffers in flight, and frames in each (about 23 ms at 44,100 Hz).
+const BUFFERS: usize = 3;
+const BUFFER_FRAMES: u32 = 1024;
+/// Samples the game may queue ahead at most: a second of stereo at 48 kHz.
+const QUEUED_MAX: usize = 2 * 48_000;
+/// Frames over which the last sample falls to silence when the samples run out, so that running
+/// dry makes no click: 3 ms.
+const FADE_FRAMES: u16 = 128;
+const _: () = assert!(QUEUED_MAX % 2 == 0, "whole stereo frames");
+const _: () = assert!((FADE_FRAMES as u32) < BUFFER_FRAMES, "within a buffer");
+const _: () = assert!(BUFFER_FRAMES * 4 <= 1 << 20, "a small buffer");
+
+/// What the game and the queue's thread share: the samples waiting to play, and how it goes.
+#[derive(Debug, Default)]
+struct Waiting {
+    samples: VecDeque<i16>,
+    /// The last frame played, which a fade starts from.
+    last: [i16; 2],
+    /// Whether samples were playing as of the last buffer: running out then is an underrun.
+    playing: bool,
+    /// Buffers taken, and how many of them the samples ran out in.
+    taken: u64,
+    underruns: u64,
+}
+
+impl Waiting {
+    /// Fills `out` (whole stereo frames) with the samples waiting, then a short fade and silence
+    /// where there are none.
+    fn fill(&mut self, out: &mut [i16]) {
+        assert_eq!(out.len() % 2, 0, "whole stereo frames");
+        let given = out.len().min(self.samples.len()) & !1;
+        for (slot, sample) in out.iter_mut().zip(self.samples.drain(..given)) {
+            *slot = sample;
+        }
+        if given >= 2 {
+            self.last = [out[given - 2], out[given - 1]];
+        }
+        let from = std::mem::take(&mut self.last);
+        for (frame, pair) in out[given..].chunks_exact_mut(2).enumerate() {
+            let left = i32::from(FADE_FRAMES) - i32::try_from(frame).unwrap_or(i32::MAX - 1) - 1;
+            for (slot, start) in pair.iter_mut().zip(from) {
+                let faded = i32::from(start) * left.max(0) / i32::from(FADE_FRAMES);
+                *slot = i16::try_from(faded).unwrap_or(0);
+            }
+        }
+        let short = given < out.len();
+        if !short {
+            self.last = from;
+        }
+        self.underruns += u64::from(short && (self.playing || given > 0));
+        self.playing = !short;
+        self.taken += 1;
+        assert!(self.underruns <= self.taken, "one a buffer at most");
+        assert!(self.samples.len() <= QUEUED_MAX, "a bounded queue");
+    }
+}
+
+type Shared = Mutex<Waiting>;
+
+fn locked(shared: &Shared) -> MutexGuard<'_, Waiting> {
+    shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// An AudioQueue playing from the shared samples.
+struct Output {
+    queue: Queue,
+    /// The pointer the callback receives: one strong reference, released on drop.
+    user_data: *const Shared,
+    /// The device whose going away is listened to, if one was found.
+    listened: Option<u32>,
+}
+
+// SAFETY: an AudioQueue may be used from any thread, and `user_data` is a strong reference to
+// an `Arc` of a `Mutex`, itself shared between threads.
+unsafe impl Send for Output {}
+
+impl Output {
+    /// Opens the system's output at `rate` and starts it: the default output, or `named`.
+    fn open(
+        rate: u32,
+        shared: &Arc<Shared>,
+        named: Option<Device>,
+    ) -> Result<Output, crate::Error> {
+        listen_for_default_output();
+        let format = Format {
+            sample_rate: f64::from(rate),
+            format_id: LINEAR_PCM,
+            format_flags: SIGNED_PACKED,
+            bytes_per_packet: 4,
+            frames_per_packet: 1,
+            bytes_per_frame: 4,
+            channels_per_frame: 2,
+            bits_per_channel: 16,
+            reserved: 0,
+        };
+        assert_eq!(format.bytes_per_frame, format.channels_per_frame * format.bits_per_channel / 8);
+        assert!(format.sample_rate > 0.0, "a rate");
+        let user_data = Arc::into_raw(Arc::clone(shared));
+        let mut queue: Queue = std::ptr::null_mut();
+        // SAFETY: `format` is a valid description that outlives the call; `refill` has the
+        // callback's signature; `user_data` is a live `Arc` pointer kept until `drop`; null run
+        // loop and mode ask for the queue's own thread; `queue` receives the new queue.
+        let status = unsafe {
+            AudioQueueNewOutput(
+                &format,
+                refill,
+                user_data.cast_mut().cast(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                0,
+                &mut queue,
+            )
+        };
+        if status != 0 || queue.is_null() {
+            // SAFETY: the queue was not made, so nothing else holds this reference.
+            unsafe { drop(Arc::from_raw(user_data)) };
+            return Err(crate::Error::System);
+        }
+        let mut output = Output { queue, user_data, listened: None };
+        if let Some(device) = named {
+            assert!(!device.unique_id.is_null(), "a device's unique id");
+            assert!(device.id != SYSTEM_OBJECT, "a device, not the system");
+            let size = u32::try_from(size_of::<*const c_void>()).unwrap_or(8);
+            // SAFETY: the queue is live and not started; the property's value is a
+            // `CFStringRef`, read (and retained) by the queue during the call.
+            let status = unsafe {
+                AudioQueueSetProperty(
+                    output.queue,
+                    QUEUE_CURRENT_DEVICE,
+                    (&raw const device.unique_id).cast(),
+                    size,
+                )
+            };
+            if status != 0 {
+                return Err(crate::Error::System);
+            }
+        }
+        output.listened = named.map(|device| device.id).or_else(default_output);
+        if let Some(device) = output.listened {
+            let address = global(DEVICE_IS_ALIVE);
+            // SAFETY: a listener with the signature Core Audio calls and no client data, removed
+            // in `drop`; called after that, it would only count.
+            let status = unsafe {
+                AudioObjectAddPropertyListener(device, &address, heard, counter(&DEVICES_GONE))
+            };
+            if status != 0 {
+                output.listened = None;
+            }
+        }
+        for _ in 0..BUFFERS {
+            let mut buffer: *mut QueueBuffer = std::ptr::null_mut();
+            // SAFETY: `queue` is the live queue made above; `buffer` receives the allocation.
+            let status =
+                unsafe { AudioQueueAllocateBuffer(output.queue, BUFFER_FRAMES * 4, &mut buffer) };
+            if status != 0 || buffer.is_null() {
+                return Err(crate::Error::System);
+            }
+            // Prime it by running the callback once: silence as the program starts, the samples
+            // waiting when the output is opened again.
+            refill(output.user_data.cast_mut().cast(), output.queue, buffer);
+        }
+        // SAFETY: the queue is live and primed; null asks to start as soon as possible.
+        let status = unsafe { AudioQueueStart(output.queue, std::ptr::null()) };
+        if status != 0 {
+            return Err(crate::Error::System);
+        }
+        assert!(!output.queue.is_null(), "a live queue");
+        Ok(output)
+    }
+}
+
+impl Drop for Output {
+    fn drop(&mut self) {
+        assert!(!self.queue.is_null(), "a live queue");
+        assert!(!self.user_data.is_null(), "its reference, not yet released");
+        if let Some(device) = self.listened {
+            let address = global(DEVICE_IS_ALIVE);
+            // SAFETY: the listener `open` added to the device, with the same address and client
+            // data; a device already gone answers with an error, which changes nothing.
+            unsafe {
+                AudioObjectRemovePropertyListener(device, &address, heard, counter(&DEVICES_GONE))
+            };
+        }
+        // SAFETY: the queue is live; disposing immediately stops its thread, so the callback
+        // will not run again and the user data's reference can be released.
+        unsafe {
+            AudioQueueDispose(self.queue, 1);
+            drop(Arc::from_raw(self.user_data));
+        }
+    }
+}
+
+/// Core Audio's words so far: the default output changed, a device played on went away.
+fn words() -> (u64, u64) {
+    let words = (DEFAULT_CHANGES.load(Ordering::Relaxed), DEVICES_GONE.load(Ordering::Relaxed));
+    assert!(words.0 < u64::MAX && words.1 < u64::MAX, "counts that do not wrap");
+    words
+}
+
+/// An open output.
+pub struct Audio {
+    rate: u32,
+    shared: Arc<Shared>,
+    /// The output playing; none while it is opened again, or when that failed.
+    output: Option<Output>,
+    opening: Option<JoinHandle<Option<Output>>>,
+    watch: Watch,
+    clock: crate::Clock,
+    /// Core Audio's words about devices (`DEFAULT_CHANGES`, `DEVICES_GONE`) as last seen.
+    words_seen: (u64, u64),
+}
+
+impl Audio {
+    pub fn open(rate: u32) -> Result<Audio, crate::Error> {
+        let audio = Audio::open_on(rate, None)?;
+        assert!(audio.output.is_some(), "playing on the default output");
+        Ok(audio)
+    }
+
+    /// Opens the output at `rate` on `named`, or on the default output.
+    fn open_on(rate: u32, named: Option<Device>) -> Result<Audio, crate::Error> {
+        if rate == 0 {
+            return Err(crate::Error::BadFrame);
+        }
+        let clock = crate::Clock::start()?;
+        let shared = Arc::new(Shared::default());
+        let words_seen = words();
+        let output = Some(Output::open(rate, &shared, named)?);
+        let watch = Watch::new(clock.nanoseconds());
+        assert!(output.is_some(), "an open output");
+        assert!(Arc::strong_count(&shared) == 2, "shared with the queue alone");
+        Ok(Audio { rate, shared, output, opening: None, watch, clock, words_seen })
+    }
+
+    /// Queues interleaved stereo samples to play; returns how many were accepted (the queue
+    /// holds at most about a second).
+    pub fn push(&mut self, samples: &[i16]) -> usize {
+        self.keep_open();
+        let mut waiting = locked(&self.shared);
+        let room = QUEUED_MAX.saturating_sub(waiting.samples.len()) & !1;
+        let taken = samples.len().min(room) & !1;
+        waiting.samples.extend(&samples[..taken]);
+        assert!(waiting.samples.len() <= QUEUED_MAX, "a bounded queue");
+        assert_eq!(taken % 2, 0, "whole frames");
+        taken
+    }
+
+    /// Opens the output again when it has stopped taking samples, without waiting for it.
+    fn keep_open(&mut self) {
+        assert!(self.opening.is_none() || self.output.is_none(), "one output at a time");
+        if self.opening.as_ref().is_some_and(JoinHandle::is_finished) {
+            let opened = self.opening.take().and_then(|thread| thread.join().ok());
+            self.output = opened.flatten();
+        }
+        if self.opening.is_some() {
+            return;
+        }
+        let (seen, now) =
+            (std::mem::replace(&mut self.words_seen, words()), self.clock.nanoseconds());
+        if self.words_seen.0 != seen.0 {
+            self.watch.hasten(now);
+        }
+        let gone = self.words_seen.1 != seen.1;
+        if gone {
+            // Again soon, should this opening fail too.
+            self.watch.hasten(now);
+        }
+        let taken = locked(&self.shared).taken;
+        if !gone && !self.watch.stopped(taken, now) {
+            return;
+        }
+        let (rate, shared, stopped) = (self.rate, Arc::clone(&self.shared), self.output.take());
+        let open = move || {
+            drop(stopped);
+            Output::open(rate, &shared, None).ok()
+        };
+        self.opening = std::thread::Builder::new().name("audio output".to_owned()).spawn(open).ok();
+        assert!(self.output.is_none(), "the stopped output is given up");
+    }
+
+    /// Samples waiting to play.
+    pub fn queued(&self) -> usize {
+        let queued = locked(&self.shared).samples.len();
+        assert!(queued <= QUEUED_MAX, "a bounded queue");
+        assert!(queued % 2 == 0, "whole stereo frames");
+        queued
+    }
+
+    /// How many times the samples ran out while they played.
+    pub fn underruns(&self) -> u64 {
+        let waiting = locked(&self.shared);
+        assert!(waiting.underruns <= waiting.taken, "one a buffer at most");
+        waiting.underruns
+    }
+}
+
+/// The queue's callback: fills `buffer` from the shared samples and enqueues it again.
+extern "C" fn refill(user_data: *mut c_void, queue: Queue, buffer: *mut QueueBuffer) {
+    // SAFETY: `user_data` is the `Arc` pointer `open` made, alive until `drop` disposes the
+    // queue; borrowing it does not change its count.
+    let shared = unsafe { &*user_data.cast::<Shared>() };
+    // SAFETY: the queue hands us a buffer it allocated, which nothing else touches until we
+    // enqueue it.
+    let buffer_ref = unsafe { &mut *buffer };
+    let samples = (buffer_ref.capacity / 2) as usize;
+    // SAFETY: `data` points at `capacity` bytes, room for `samples` 16-bit samples.
+    let out = unsafe { std::slice::from_raw_parts_mut(buffer_ref.data.cast::<i16>(), samples) };
+    locked(shared).fill(out);
+    assert_eq!(samples % 2, 0, "whole stereo frames");
+    buffer_ref.size = buffer_ref.capacity;
+    assert_eq!(buffer_ref.size, buffer_ref.capacity, "a full buffer");
+    // SAFETY: the buffer belongs to this queue and is filled; no packet descriptions for PCM.
+    unsafe { AudioQueueEnqueueBuffer(queue, buffer, 0, std::ptr::null()) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Audio, AudioQueuePause, DEVICES_GONE, Device, FADE_FRAMES, Waiting};
+    use std::ffi::c_void;
+    use std::sync::atomic::Ordering;
+
+    /// Samples play in order; where they run out the last frame falls to silence within the
+    /// fade, and that counts as one underrun however long the silence lasts. Silence before
+    /// anything has played is none.
+    #[test]
+    fn running_dry_fades_and_is_counted_once() {
+        let mut waiting = Waiting::default();
+        let mut out = vec![7i16; 1024];
+        waiting.fill(&mut out);
+        assert!(out.iter().all(|s| *s == 0) && waiting.underruns == 0, "nothing yet");
+        waiting.samples.extend((0..1024).map(|i| if i % 2 == 0 { 8000 } else { -8000 }));
+        waiting.samples.extend([8000, -8000, 12_800, -6400]);
+        waiting.fill(&mut out);
+        assert!(out.chunks(2).all(|f| f == [8000, -8000]) && waiting.underruns == 0);
+        waiting.fill(&mut out);
+        assert_eq!(out[..4], [8000, -8000, 12_800, -6400]);
+        assert_eq!(out[4..6], [12_700, -6350], "the first step of the fade");
+        let left: Vec<i16> = out[4..].chunks(2).map(|f| f[0]).collect();
+        assert!(left.windows(2).all(|w| w[1] <= w[0]), "falling");
+        assert!(left[usize::from(FADE_FRAMES) - 1..].iter().all(|s| *s == 0), "then silent");
+        assert_eq!(waiting.underruns, 1);
+        waiting.fill(&mut out);
+        assert!(out.iter().all(|s| *s == 0), "still silent");
+        assert_eq!((waiting.underruns, waiting.taken), (1, 4), "once");
+    }
+
+    /// An output that stops taking samples (paused here by hand, as a device that went away
+    /// leaves it) is opened again within a few seconds, and the samples waiting play on.
+    #[test]
+    fn a_stopped_output_is_opened_again() {
+        let Ok(mut audio) = Audio::open(44_100) else {
+            eprintln!("no sound output here; skipping");
+            return;
+        };
+        let second = vec![0i16; 2 * 44_100];
+        audio.push(&second);
+        let queue = audio.output.as_ref().expect("open").queue;
+        // SAFETY: the queue is live.
+        assert_eq!(unsafe { AudioQueuePause(queue) }, 0, "it stops");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let stuck = audio.queued();
+        for _ in 0..100 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            audio.push(&[]);
+            if audio.queued() < stuck && audio.output.is_some() {
+                break;
+            }
+        }
+        assert!(audio.output.is_some(), "open again");
+        assert!(audio.queued() < stuck, "and playing: {} of {stuck}", audio.queued());
+    }
+
+    #[link(name = "CoreAudio", kind = "framework")]
+    unsafe extern "C" {
+        fn AudioHardwareCreateAggregateDevice(description: *const c_void, device: *mut u32) -> i32;
+        fn AudioHardwareDestroyAggregateDevice(device: u32) -> i32;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        static kCFTypeDictionaryKeyCallBacks: u8;
+        static kCFTypeDictionaryValueCallBacks: u8;
+        static kCFTypeArrayCallBacks: u8;
+        fn CFDictionaryCreate(
+            allocator: *const c_void,
+            keys: *const *const c_void,
+            values: *const *const c_void,
+            count: isize,
+            key_callbacks: *const c_void,
+            value_callbacks: *const c_void,
+        ) -> *const c_void;
+        fn CFArrayCreate(
+            allocator: *const c_void,
+            values: *const *const c_void,
+            count: isize,
+            callbacks: *const c_void,
+        ) -> *const c_void;
+        fn CFNumberCreate(
+            allocator: *const c_void,
+            kind: isize,
+            value: *const c_void,
+        ) -> *const c_void;
+        fn CFStringCreateWithBytes(
+            allocator: *const c_void,
+            bytes: *const u8,
+            length: isize,
+            encoding: u32,
+            external: u8,
+        ) -> *const c_void;
+        fn CFRelease(object: *const c_void);
+    }
+
+    /// A Core Foundation string of `text` (UTF-8, `kCFStringEncodingUTF8`), to release.
+    fn string(text: &str) -> *const c_void {
+        let length = isize::try_from(text.len()).expect("short");
+        // SAFETY: `text`'s bytes are valid for its length, and copied.
+        let made = unsafe {
+            CFStringCreateWithBytes(std::ptr::null(), text.as_ptr(), length, 0x0800_0100, 0)
+        };
+        assert!(!made.is_null(), "a string");
+        made
+    }
+
+    /// A Core Foundation dictionary of `pairs`, which it retains; to release.
+    fn dictionary(pairs: &[(&str, *const c_void)]) -> *const c_void {
+        let keys: Vec<*const c_void> = pairs.iter().map(|(key, _)| string(key)).collect();
+        let values: Vec<*const c_void> = pairs.iter().map(|(_, value)| *value).collect();
+        let count = isize::try_from(pairs.len()).expect("few");
+        // SAFETY: as many keys as values, all live objects, retained by the dictionary with the
+        // standard callbacks; the keys made here are released after.
+        let made = unsafe {
+            let made = CFDictionaryCreate(
+                std::ptr::null(),
+                keys.as_ptr(),
+                values.as_ptr(),
+                count,
+                (&raw const kCFTypeDictionaryKeyCallBacks).cast(),
+                (&raw const kCFTypeDictionaryValueCallBacks).cast(),
+            );
+            keys.iter().for_each(|key| CFRelease(*key));
+            made
+        };
+        assert!(!made.is_null(), "a dictionary");
+        made
+    }
+
+    /// A device made for the test and taken away during it: an aggregate device of one
+    /// sub-device (the default output), private to this process so no other program and no
+    /// setting sees it (`AudioHardwareCreateAggregateDevice`, `kAudioAggregateDeviceIsPrivateKey`).
+    /// Its unique id names the process, so two test runs at once do not meet.
+    fn private_device(under: u32) -> Option<(u32, *const c_void)> {
+        let mut uid: *const c_void = std::ptr::null();
+        let address = super::global(u32::from_be_bytes(*b"uid "));
+        let mut size = u32::try_from(size_of::<*const c_void>()).expect("small");
+        // SAFETY: a device's `kAudioDevicePropertyDeviceUID` is a `CFStringRef`, to release.
+        let status = unsafe {
+            super::AudioObjectGetPropertyData(
+                under,
+                &address,
+                0,
+                std::ptr::null(),
+                &mut size,
+                (&raw mut uid).cast(),
+            )
+        };
+        if status != 0 || uid.is_null() {
+            return None;
+        }
+        let one = 1i32;
+        let unique_id = string(&format!("empire-earth.test.{}", std::process::id()));
+        // SAFETY: `one` outlives the call; `kCFNumberSInt32Type` is 3.
+        let private = unsafe { CFNumberCreate(std::ptr::null(), 3, (&raw const one).cast()) };
+        let sub_device = dictionary(&[("uid", uid)]);
+        // SAFETY: one live dictionary, retained by the array.
+        let sub_devices = unsafe {
+            CFArrayCreate(
+                std::ptr::null(),
+                &sub_device,
+                1,
+                (&raw const kCFTypeArrayCallBacks).cast(),
+            )
+        };
+        let name = string("Empire Earth test output");
+        let description = dictionary(&[
+            ("uid", unique_id),
+            ("name", name),
+            ("private", private),
+            ("subdevices", sub_devices),
+            ("master", uid),
+        ]);
+        let mut device = 0u32;
+        // SAFETY: a description of the keys `AudioHardware.h` gives an aggregate device.
+        let status = unsafe { AudioHardwareCreateAggregateDevice(description, &mut device) };
+        // SAFETY: each was made above and is retained where it is still needed.
+        unsafe {
+            for made in [private, sub_device, sub_devices, name, description, uid] {
+                CFRelease(made);
+            }
+        }
+        (status == 0 && device != 0).then_some((device, unique_id))
+    }
+
+    /// A real output device taken away while it plays, as a USB or Bluetooth output is
+    /// unplugged: its queue takes no buffer again (seen on a mini, 2026-12-21), Core Audio says the
+    /// device died, and the output is opened again on the default one at once (201 ms on a mini,
+    /// most of it the opening), well before the watch's second, and plays the samples that waited.
+    #[test]
+    fn an_output_whose_device_goes_away_moves_to_the_default() {
+        let Some(default) = super::default_output() else {
+            eprintln!("no sound output here; skipping");
+            return;
+        };
+        let Some((device, unique_id)) = private_device(default) else {
+            eprintln!("no aggregate device could be made here; skipping");
+            return;
+        };
+        let named = Device { id: device, unique_id };
+        let mut audio = Audio::open_on(44_100, Some(named)).expect("its own device");
+        assert_eq!(audio.output.as_ref().and_then(|o| o.listened), Some(device), "listened to");
+        audio.push(&vec![0i16; 2 * 44_100]);
+        let clock = crate::Clock::start().expect("a clock");
+        while super::locked(&audio.shared).taken < 10 && clock.nanoseconds() < 2_000_000_000 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let changes = DEVICES_GONE.load(Ordering::Relaxed);
+        // SAFETY: the device made above, which the output names.
+        let status = unsafe { AudioHardwareDestroyAggregateDevice(device) };
+        // SAFETY: made by `private_device`; the queue retained its own reference.
+        unsafe { CFRelease(unique_id) };
+        assert_eq!(status, 0, "taken away");
+        let gone = clock.nanoseconds();
+        let mut moved = None;
+        while clock.nanoseconds() - gone < 3_000_000_000 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            audio.push(&[]);
+            if audio.output.as_ref().and_then(|o| o.listened) == Some(default) {
+                moved = Some(clock.nanoseconds() - gone);
+                break;
+            }
+        }
+        let moved = moved.expect("the output is opened again");
+        let taken = super::locked(&audio.shared).taken;
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        audio.push(&[]);
+        let playing = super::locked(&audio.shared).taken - taken;
+        assert!(playing >= 4, "and plays: {playing} buffers in 200 ms");
+        eprintln!("the output played again {} ms after its device went", moved / 1_000_000);
+        assert!(DEVICES_GONE.load(Ordering::Relaxed) > changes, "Core Audio said so");
+        assert!(moved < 900_000_000, "sooner than the watch's second: {moved} ns");
+    }
+}

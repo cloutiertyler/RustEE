@@ -1,0 +1,22 @@
+[package]
+name = "game"
+version = "0.1.0"
+description = "Empire Earth's rules and world on the RTS engine: units, combat, economy, research, triggers. no_std, no allocation"
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+# Part of the deterministic simulation: it may depend only on crates marked the same way
+# (checked by `cargo test`, tools/xtask/src/cordon.rs).
+[package.metadata.empire-earth]
+deterministic = true
+
+[dependencies]
+db = { path = "../db" }
+model = { path = "../model" }
+rts_engine = { path = "../rts_engine" }
+scenario = { path = "../scenario" }
+tai = { path = "../tai" }
+
+[lints]
+workspace = true

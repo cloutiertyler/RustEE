@@ -1,0 +1,13 @@
+[package]
+name = "lan"
+version = "0.1.0"
+description = "The original's WON LAN lobby over std's sockets (browsing, hosting, joining), for the app and the tools: the edge"
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+lockstep = { path = "../lockstep" }
+
+[lints]
+workspace = true

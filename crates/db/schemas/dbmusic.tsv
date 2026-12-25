@@ -1,0 +1,26 @@
+offset	type	name	evidence
+0x0	i32	converter_number	EEMusicObject's loader reads from the title (0x8) on; data: -1 to 9 [unread]
+0x4	i32	converter_number_2	as converter_number; data: -1 to 8 [unread]
+0x8	text:100	name	data: NUL-terminated title matching the Music table names in converteroutput.log (Pawns, Shadows, Balance, ...); same text as file_name
+0x6c	text:52	file_name	EEMusicObject::EEMusicObject copies it into a UWideString and appends a suffix (DAT_008a6aa4); FUN_004d3e81 fills the same buffer from Data/Music/New Music.txt when present
+0xa0	f32	reverb_in_gain	EEMusicObject +0x20; first argument of SEConductor::SetReverbStyle when the music manager starts a song (FUN_005272be, FUN_005274a4); also read as a float from New Music.txt. Meaning of the argument inferred from DirectSound waves-reverb order; data: always 0
+0xa4	f32	reverb_high_frequency_ratio	EEMusicObject +0x24; second SetReverbStyle argument (data: 0.15 to 0.45)
+0xa8	f32	reverb_mix_decibels	EEMusicObject +0x28; third SetReverbStyle argument (data: -9 to -7)
+0xac	f32	reverb_time_milliseconds	EEMusicObject +0x2c; fourth SetReverbStyle argument (data: 1600 to 2800)
+0xb0	i32	unread_0xb0	between reverb_time_milliseconds (0xac) and the epoch flags (0xb5); data: 0 in all nine records [unread]
+0xb4	bool8	unread_0xb4	FUN_004d4022 (EEMusicObject) copies 0xb5 to 0xc1 and no byte of this one, the one before the epochs' flags [unread]; data: 0 in every record
+0xb5	bool8	plays_in_epoch_0	EEMusicObject +0x34; the music loader (part-020 ~375) adds the song to per-epoch list 0 of 14 (DAT_008d1e78) when set, and FUN_004d42fa picks songs from the list indexed by the player's current epoch
+0xb6	bool8	plays_in_epoch_1	EEMusicObject +0x35; song is in per-epoch list 1 (see plays_in_epoch_0)
+0xb7	bool8	plays_in_epoch_2	EEMusicObject +0x36; song is in per-epoch list 2
+0xb8	bool8	plays_in_epoch_3	EEMusicObject +0x37; song is in per-epoch list 3
+0xb9	bool8	plays_in_epoch_4	EEMusicObject +0x38; song is in per-epoch list 4
+0xba	bool8	plays_in_epoch_5	EEMusicObject +0x39; song is in per-epoch list 5
+0xbb	bool8	plays_in_epoch_6	EEMusicObject +0x3a; song is in per-epoch list 6
+0xbc	bool8	plays_in_epoch_7	EEMusicObject +0x3b; song is in per-epoch list 7
+0xbd	bool8	plays_in_epoch_8	EEMusicObject +0x3c; song is in per-epoch list 8
+0xbe	bool8	plays_in_epoch_9	EEMusicObject +0x3d; song is in per-epoch list 9
+0xbf	bool8	plays_in_epoch_10	EEMusicObject +0x3e; song is in per-epoch list 10
+0xc0	bool8	plays_in_epoch_11	EEMusicObject +0x3f; song is in per-epoch list 11
+0xc1	bool8	plays_in_epoch_12	EEMusicObject +0x40; song is in per-epoch list 12
+0xc2	bool8	plays_in_epoch_13	EEMusicObject +0x41; song is in per-epoch list 13
+0xc3	pad:1	padding_0xc3	FUN_004d4022 copies no byte of it; alignment after the byte field before it, up to the next word; data: 0 in every record [padding]

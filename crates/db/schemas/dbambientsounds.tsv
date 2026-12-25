@@ -1,0 +1,15 @@
+offset	type	name	evidence
+0x0	text:100	name	data: NUL-terminated name, matching the AmbientSounds table names in converteroutput.log (Day Town, Angry Mob, Ocean, ...) in record order after the placeholder record
+0x64	i32	converter_number	FUN_0051a74e does not copy it; data: 0 to 23, one more than the record's position [unread]
+0x68	id	id	FUN_0051a74e (ambient sound loader) skips records with a negative value; EEAmbientSoundManager looks sounds up by this key (FUN_0051c245 with 7 for night ambience and 9 for the random owl call, matching log entries Night Time and Owl at id-1)
+0x6c	ref:dbsounds.sound	sound	FUN_0051a316 copies it to EEAmbientSound +0x10, which FUN_0051a3d4 passes to FUN_00405a58 to get the EESoundObject to play. Refers to dbsounds
+0x70	f32	volume_maximum	Copied to EEAmbientSound +0x20; the manager's update functions (FUN_0051a7ea, FUN_0051a9fe, FUN_0051ac04) scale and clamp the target volume with it
+0x74	f32	volume_start	Copied to EEAmbientSound +0x24; FUN_0051a40b starts playback at this volume (SESoundManager::PlayAndReturnReferencedNode)
+0x78	f32	fade_in_factor	Copied to EEAmbientSound +0x28; FUN_0051a378 multiplies the current volume by it each step, capped at the target volume (data: 1.0 to 1.35)
+0x7c	f32	fade_out_factor	Copied to EEAmbientSound +0x2c; FUN_0051a3a8 multiplies the current volume by it each step, floored at the target and stopped near zero (data: 0.85)
+0x80	f32	play_chance	Copied to EEAmbientSound +0x14; FUN_0051a7ea and FUN_0051a9fe play the sound only when a URandom draw is at most this value
+0x84	i32	unread_0x84	FUN_0051a74e does not copy it; data: 0 in all 23 records [unread]
+0x88	i32	unread_0x88	as unread_0x84 [unread]
+0x8c	i32	unread_0x8c	as unread_0x84 [unread]
+0x90	i32	interval_minimum_seconds	FUN_0051a316 stores it times 1000 at EEAmbientSound +0x40; after playing, the manager sets the next allowed time (+0x44) to now plus that many milliseconds
+0x94	i32	unread_0x94	as unread_0x84; it follows interval_minimum_seconds, so it was probably an interval maximum that nothing reads [unread; guess]

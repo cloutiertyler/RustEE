@@ -1,0 +1,81 @@
+offset	type	name	evidence
+0x0	text:100	name	data: a control name per record (Save Button, GS Video Tab, ...); UIControlsTable::Create reads the 0x35c-byte UIDbControl record but does not copy these bytes
+0x64	text:100	normal_texture_file	UIControlsTable(UIDbControl) copies it to the string GetNormalFileName returns; CreateButton and CreateBitmap load it as the normal bitmap, CreateMovie opens it as the movie file
+0xc8	text:100	pressed_texture_file	copied to the string GetPressedFileName returns; CreateButton loads it as the pressed bitmap
+0x12c	text:100	focused_texture_file	copied to the string GetFocusedFileName returns; CreateButton loads it as the focused bitmap
+0x190	text:100	sound_file	copied by UIControlsTable(UIDbControl); CreateButton, CreateCheckBox and CreateRadioButton pass it to UIButton::SetButtonDownSound (data: sounds\button1.wav ...)
+0x1f4	text:100	button_up_sound_file	copied by UIControlsTable(UIDbControl); when non-empty, CreateButton calls UIButton::SetButtonUpSound (with sound_file, apparently a bug); empty in every record
+0x258	f32	background_opacity	copied to the field GetBackgroundOpacity returns; CreateControl passes it to the control's opacity setter
+0x25c	f32	text_box_opacity	copied to the field GetTextBoxOpacity returns
+0x260	f32	scroll_bar_background_opacity	copied to the field GetScrollBarBgOpacity returns; CreateTextLabel passes it to UITextLabel::SetScrollBarBgOpacity
+0x264	i32	unread_0x264	data: 0 in all 3376 records [unread: UIControlsTable::UIControlsTable (Low-Level Engine.dll 10067fae) and Create (10068525) read the record and not this word; notes/databases.md 3]
+0x268	i32	unread_0x268	[unread: UIControlsTable::UIControlsTable (Low-Level Engine.dll 10067fae) and Create (10068525) read the record and not this word; notes/databases.md 3]
+0x26c	i32	unread_0x26c	[unread: UIControlsTable::UIControlsTable (Low-Level Engine.dll 10067fae) and Create (10068525) read the record and not this word; notes/databases.md 3]
+0x270	i32	unread_0x270	[unread: UIControlsTable::UIControlsTable (Low-Level Engine.dll 10067fae) and Create (10068525) read the record and not this word; notes/databases.md 3]
+0x274	i32	unread_0x274	[unread: UIControlsTable::UIControlsTable (Low-Level Engine.dll 10067fae) and Create (10068525) read the record and not this word; notes/databases.md 3]
+0x278	f32	left_offset	copied to UILayoutUtility left offset (SetLeft writes the same slot) in GetLayout; CreateControl computes the control rectangle from it with UILayoutUtility::CalculateRectangle; its meaning depends on left_offset_type
+0x27c	f32	right_offset	copied to UILayoutUtility right offset (as SetRight); see left_offset
+0x280	f32	bottom_offset	copied to UILayoutUtility bottom offset (as SetBottom); see left_offset
+0x284	f32	top_offset	copied to UILayoutUtility top offset (as SetTop); see left_offset
+0x288	i32	unread_0x288	UIControlsTable (10067fae) copies it to +0x100, which only its constructors, copy and assignment touch (100108fe, 10010b8c, 10067e1a), and no reader of a control's record in the EXE does; data: 0 to 1936 (1369 distinct values), 0 in 2008 records [unread; notes/databases.md 3]
+0x28c	slot	control_id	GetID; passed as the id to every control constructor; UIControlsTable::Create skips records where it is negative; data: equals the record's position or -1, and dbuicontrolevents refer to controls by that position
+0x290	ref:dbuiforms	form_id	GetFormID; UIControlsTable::Create and every Create* method pass it to UIManager::GetFormByID to find the owning form; data: the form ids equal dbuiforms positions
+0x294	i32	group_id	GetGroupID / GetGroup: the control group within the form (UIForm keeps one entity group per group, up to control_group_count)
+0x298	i32	control_type	GetControlType; CreateControl switches on it: 0 bitmap, 1/27/28/31 buttons (27 blinking, 31 dual), 2 check box, 3/4 combo box, 5-8 edit box, 9/10 list box, 11/12 radio button, 13 status bar, 14/19 scroll bar, 15/16/20/21/24/25 text label, 17/18 slider, 22 file list box, 26 scrolling text, 29 movie, 30 graph, 32 file combo box, 1000 and above user-defined (UIManager virtual)
+0x29c	i32	form_index	GetFormIndex; the control's slot in its form's control array (UIForm+0xf8 indexed by it in CreateControlEvent and ~UIForm); passed to every control constructor
+0x2a0	i32	border_thickness_pixels	GetBorderThickness; passed to control constructors; SetupFont subtracts twice it from the control height in pixels
+0x2a4	u32	left_offset_type	copied to UILayoutUtility left offset type; UILayoutUtility::GetHorizontalPoint: 0 from left edge, 1 centre plus, 2 centre minus, 3 from right edge, 4 fraction of parent width
+0x2a8	u32	right_offset_type	copied to UILayoutUtility right offset type; same codes as left_offset_type
+0x2ac	u32	top_offset_type	copied to UILayoutUtility top offset type; same codes (GetVerticalPoint)
+0x2b0	u32	bottom_offset_type	copied to UILayoutUtility bottom offset type; same codes
+0x2b4	u32	background_red	divided by 255 into the colour GetBackground returns; CreateControl sets it as the control background colour
+0x2b8	u32	background_green	as background_red
+0x2bc	u32	background_blue	as background_red
+0x2c0	i32	string_table_begin	GetStringTableBegin; the control's text: Create* methods pass it to UResourceFile::GetString when positive (edit boxes of type 5/6 use it as a number); SetupStringArray loads strings begin..end for list controls
+0x2c4	i32	string_table_end	GetStringTableEnd; last string id SetupStringArray loads
+0x2c8	ref:dbuifonts	font_index	GetFontTableIndex; SetupFont calls UIFontTable::GetFont / CreateClosestFont with it, which index the font table by position; 0 means no font
+0x2cc	u32	text_red	divided by 255 into the colour GetTextForeground returns; SetupGEText sets it as the text colour
+0x2d0	u32	text_green	as text_red
+0x2d4	u32	text_blue	as text_red
+0x2d8	i32	text_alignment	GetTextAlignment; CreateTextLabel stores it where UITextLabel::SetAlignment writes
+0x2dc	i32	normal_texture_left	converted to float into the rectangle GetNormalTextureRect returns (GERectangle left); CreateButton/CreateBitmap crop the normal texture with it
+0x2e0	i32	normal_texture_right	GERectangle right of the normal texture rectangle
+0x2e4	i32	normal_texture_top	GERectangle top of the normal texture rectangle
+0x2e8	i32	normal_texture_bottom	GERectangle bottom of the normal texture rectangle
+0x2ec	i32	pressed_texture_left	GetPressedTextureRect left; CreateButton crops the pressed texture with it
+0x2f0	i32	pressed_texture_right	GetPressedTextureRect right
+0x2f4	i32	pressed_texture_top	GetPressedTextureRect top
+0x2f8	i32	pressed_texture_bottom	GetPressedTextureRect bottom
+0x2fc	i32	focused_texture_left	GetFocusedTextureRect left; CreateButton crops the focused texture with it
+0x300	i32	focused_texture_right	GetFocusedTextureRect right
+0x304	i32	focused_texture_top	GetFocusedTextureRect top
+0x308	i32	focused_texture_bottom	GetFocusedTextureRect bottom
+0x30c	i32	max_characters	GetMaxChars; CreateEditBox passes it to the UIEditBox constructor
+0x310	u32	selected_list_box_red	divided by 255 into the colour GetSeletedListBox returns; CreateEditBox copies it as the selection colour
+0x314	u32	selected_list_box_green	as selected_list_box_red
+0x318	u32	selected_list_box_blue	as selected_list_box_red
+0x31c	i32	start_current_selection	GetStartCurrentSelection; combo and list boxes select it at creation when positive
+0x320	u32	focused_line_red	divided by 255 into the colour GetFocusedLineColor returns; CreateButton copies it into the button
+0x324	u32	focused_line_green	as focused_line_red
+0x328	u32	focused_line_blue	as focused_line_red
+0x32c	i32	start_range	GetStartRange; CreateSlider, CreateScrollBar and CreateStatusBar pass it as the range minimum
+0x330	i32	end_range	GetEndRange; the range maximum for sliders, scroll bars and status bars
+0x334	i32	current_range	GetCurrentRange; CreateSlider sets it as the current value
+0x338	i32	page_size	CreateSlider stores it (capped at the range) in the slot UISlider::SetPageSize writes
+0x33c	i32	string_table_id	GetStringTableID; the help string id (UIControl::GetHelpString passes UIControl::GetStringTableID to UResourceFile::GetString)
+0x340	i32	blink_period_milliseconds	CreateButton passes it to UIBlinkingButton (type 27), which uses 250 when 0 and clamps it to 50..5000, the default of its 250 TMPoll timer
+0x344	i32	unread_0x344	data: -1, 0 or 1, 0 in 1280 records [unread: UIControlsTable::UIControlsTable (Low-Level Engine.dll 10067fae) and Create (10068525) read the record and not this word; notes/databases.md 3]
+0x348	i32	unread_0x348	data: 0 in all records [unread: UIControlsTable::UIControlsTable (Low-Level Engine.dll 10067fae) and Create (10068525) read the record and not this word; notes/databases.md 3]
+0x34c	i32	unread_0x34c	data: 0 in all records [unread: UIControlsTable::UIControlsTable (Low-Level Engine.dll 10067fae) and Create (10068525) read the record and not this word; notes/databases.md 3]
+0x350	bool8	visible	GetIsVisible
+0x351	bool8	start_checked	GetStartChecked; also passed to UIEditBox
+0x352	bool8	list_box_always_dirty	GetListBoxAlwaysDirty
+0x353	bool8	sort_list_box	GetSortListBox
+0x354	bool8	focused_has_alpha	GetFocusedHasAlpha; CreateButton passes it when loading the focused texture
+0x355	bool8	pressed_has_alpha	GetPressedHasAlpha; CreateButton passes it when loading the pressed texture
+0x356	bool8	normal_has_alpha	GetNormalHasAlpha; CreateButton/CreateBitmap pass it when loading the normal texture
+0x357	bool8	always_dirty	GetAlwaysDirty; CreateControl copies it into the control
+0x358	bool8	fit_rectangle_to_text	CreateTextLabel passes it to UITextLabel::SetFitRectToText
+0x359	bool8	scale_font	SetupFont: when set, the font comes from UIFontTable::CreateClosestFont sized to the control or window instead of UIFontTable::GetFont
+0x35a	bool8	movie_loops	UIControlsTable::UIControlsTable copies it to +0x156; UIControlsTable::CreateMovie passes it as the bool of the display's CreateMovie(FSFileSpec, unsigned long, GERectangle, bool), which DX7Rasterizer::CreateMovie hands to DX7Movie::Initialize, stored at movie+0xc and returned by DX7Movie::GetIsLooping
+0x35b	pad:1	padding_0x35b	UIControlsTable::UIControlsTable (Low-Level Engine.dll 10067fae) reads no byte of it; the record ends in a byte field, and the record is padded to a whole word; data: 0 in every record [padding]

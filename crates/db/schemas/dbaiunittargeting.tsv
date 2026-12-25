@@ -1,0 +1,17 @@
+offset	type	name	evidence
+0x0	text:100	name	data: NUL-terminated name, matching the AIUnitTargeting names in converteroutput.log (Melee, Short Range, Long Range)
+0x64	i32	converter_number	FUN_004cef72 does not copy it; data: 1, 2, 3 in the three records (the record's id plus one), so the converter's own number [unread]
+0x68	id	id	data: equals the record position 0..2 and the AIUnitTargeting[N] index in converteroutput.log; FUN_004cef72 requires exactly 3 records and stores them by position, and EECPAttackSubGroupUnit::virtual_9 picks record 0, 1 or 2 by the attacker's range
+0x6c	i32	target_attacking_self_score	FUN_004cef72 copies 0x6c..0x8c into words 0..8 of a 10-int block; EECPAttackSubGroupUnit::virtual_9 and FUN_006399ca add word 0 when the candidate is currently attacking this unit
+0x70	i32	unread_word_1	FUN_004cef72 copies it into word 1 of the 10-int block (+4), but FUN_006399ca reads words 0 and 2 to 9 and never this one; data: 1, 20, 1 [unread; meaning a guess: a second in-range score]
+0x74	i32	target_in_range_score	word 2: added when the candidate is within the attacker's range (distance squared against range squared)
+0x78	i32	target_hit_points_score	word 3: added after comparing the candidate's hit points (unit stats +0xac) with the attacker's (or a stored threshold)
+0x7c	i32	target_attack_score	word 4: added after comparing the candidate's attack (unit stats +0xd8) with the attacker's (or a stored threshold)
+0x80	i32	priority_object_type	word 5: FUN_006399ca takes the candidate immediately when its EEDbObject+0x4b8 equals this; data: 0 in every record
+0x84	i32	family_multiplier_score	word 6: FUN_006399ca multiplies it by the family damage multiplier from FUN_004d5f2c and adds the rounded result
+0x88	i32	proximity_score	word 7: FUN_006399ca divides it by the candidate's distance and adds the result
+0x8c	i32	dead_target_score	word 8: added when the candidate's hit points (unit stats +0xac) are 0; data: -500 in every record
+0x90	i32	unread_0x90	FUN_004cef72 stops at 0x8c and 0x9c and copies nothing from 0x90; data: 0 in Melee, 1 in the other two [unread]
+0x94	i32	unread_0x94	as unread_0x90 [unread]
+0x98	i32	unread_0x98	as unread_0x90 [unread]
+0x9c	i32	commit_score_threshold	copied into word 9; FUN_006399ca marks the target as chosen (this+0x6d) once the total score reaches it, and EECPAttackSubGroupUnit::virtual_2 divides by it to normalise a score

@@ -1,0 +1,19 @@
+[package]
+name = "world_builder"
+version = "0.1.0"
+description = "From the user's files to a game's world: the rules, the models and scripts, and an agreed random-map game ready for its first tick. Shared by the app and the tools: the edge"
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+db = { path = "../db" }
+game = { path = "../game" }
+model = { path = "../model" }
+random_map = { path = "../random_map" }
+rts_engine = { path = "../rts_engine" }
+scenario = { path = "../scenario" }
+tai = { path = "../tai" }
+
+[lints]
+workspace = true

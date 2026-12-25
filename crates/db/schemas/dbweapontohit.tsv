@@ -1,0 +1,10 @@
+offset	type	name	evidence
+0x0	text:100	name	data: every record starts with a NUL-terminated name, matching the WeaponToHit table names in converteroutput.log
+0x64	i32	converter_number	FUN_004d6b8b does not copy it; data: 100 to 126, the same numbers as dbfamily's [unread]
+0x68	id	id	data: equals the record position 0..5 and the WeaponToHit[N] index in converteroutput.log; FUN_004d6b8b requires exactly 6 records and stores them by position as rows of a 6x6 table
+0x6c	i32	to_hit_percent_from_shock	FUN_004d6b8b converts the six ints at 0x6c..0x80 to floats times a constant into row (record position) of the 6x6 table at DAT_008d2050; the damage code EEUnitClass_cpp_0061de61 indexes it [defender weapon type EEDbObject+0x4c0][attacker weapon type EEDbObject+0x4c0] and multiplies damage by it. Column 0 is the attacker weapon type 0, Shock (record 0 is named Defender: Shock)
+0x70	i32	to_hit_percent_from_arrow	as 0x6c, column 1: attacker weapon type Arrow (row names give the weapon type order)
+0x74	i32	to_hit_percent_from_pierce	as 0x6c, column 2: attacker weapon type Pierce
+0x78	i32	to_hit_percent_from_gun	as 0x6c, column 3: attacker weapon type Gun
+0x7c	i32	to_hit_percent_from_laser	as 0x6c, column 4: attacker weapon type Laser
+0x80	i32	to_hit_percent_from_missile	as 0x6c, column 5: attacker weapon type Missile

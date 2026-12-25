@@ -1,0 +1,12 @@
+[package]
+name = "render"
+version = "0.1.0"
+description = "The software rasterizer: the slice of fixed-function Direct3D 7 the original drew with (notes/rendering.md), into caller-provided buffers. no_std, no allocation"
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

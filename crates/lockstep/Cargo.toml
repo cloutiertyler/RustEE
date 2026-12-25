@@ -1,0 +1,19 @@
+[package]
+name = "lockstep"
+version = "0.1.0"
+description = "Lockstep play: the host, clients, wire format and replays. no_std, no allocation"
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+# Part of the deterministic simulation: it may depend only on crates marked the same way
+# (checked by `cargo test`, tools/xtask/src/cordon.rs).
+[package.metadata.empire-earth]
+deterministic = true
+
+[dependencies]
+game = { path = "../game" }
+random_map = { path = "../random_map" }
+
+[lints]
+workspace = true

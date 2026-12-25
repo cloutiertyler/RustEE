@@ -1,0 +1,34 @@
+offset	type	name	evidence
+0x0	text:100	name	UIBackgroundTable::Create skips records whose name is empty; data: names matching the UIBackground table in converteroutput.log
+0x64	text:100	texture_file	UIBackgroundTable::Create copies it to the string GetTextureFile returns; UIManager::CreateBackgrounds loads it as the background texture
+0xc8	f32	top_offset	copied to the background's UILayoutUtility top offset (GetLayout); meaning depends on top_offset_type
+0xcc	f32	bottom_offset	copied to the UILayoutUtility bottom offset
+0xd0	f32	left_offset	copied to the UILayoutUtility left offset
+0xd4	f32	right_offset	copied to the UILayoutUtility right offset
+0xd8	f32:inf	tile_count_x	UIManager::CreateBackgrounds passes it to UIStretchedTiledBackground, which stores it at +0x7c; DrawBackground divides the rectangle's width by it for a tile's width; data: the top bar's 12.7 is its 1600-pixel designed width over its 126-texel region
+0xdc	f32:inf	tile_count_y	stored at +0x80 beside tile_count_x; DrawBackground divides the rectangle's height by it for a tile's height
+0xe0	f32	opacity	stored where GetOpacity reads
+0xe4	i32	table_id	stored where UIBackgroundTable::GetID reads; CreateBackgrounds passes it as the id of tiled (type 1) backgrounds; data: unique among named records
+0xe8	slot	background_id	stored where GetBackgroundID reads; CreateBackgrounds passes it as the background's id; data: equals the record's position, -1 in empty slots
+0xec	ref:dbuiforms	form_id	stored where UIBackgroundTable::GetFormID reads; CreateBackgrounds passes it to UIManager::GetFormByID to attach the background to its form
+0xf0	i32	texture_top	converted to float into the rectangle GetTextureRect returns (GERectangle top); the part of the texture drawn
+0xf4	i32	texture_left	GetTextureRect left
+0xf8	i32	texture_bottom	GetTextureRect bottom
+0xfc	i32	texture_right	GetTextureRect right
+0x100	i32	background_type	GetBackgroundType; CreateBackgrounds: 0 bitmap, 1 tiled, 2 full (UIBFull), 3 left-right tiled, 4 top-bottom tiled, 5 stretched tiled, other values go to UIManager::CreateUserDefinedBackground
+0x104	u32	top_offset_type	copied to the UILayoutUtility top offset type: 0 from top edge, 1 centre plus, 2 centre minus, 3 from bottom edge, 4 fraction (GetVerticalPoint)
+0x108	u32	bottom_offset_type	copied to the UILayoutUtility bottom offset type; same codes
+0x10c	u32	left_offset_type	copied to the UILayoutUtility left offset type; same codes (GetHorizontalPoint)
+0x110	u32	right_offset_type	copied to the UILayoutUtility right offset type; same codes
+0x114	i32	column_count	stored where GetNumCols reads; passed to UIBFull for full (type 2) backgrounds
+0x118	i32	row_count	stored where GetNumRows reads; passed to UIBFull for full (type 2) backgrounds
+0x11c	i32	draw_priority	stored (at least 1) where GetDrawPriority reads; passed to every background constructor
+0x120	u32	red	divided by 255 into the colour GetColor returns
+0x124	u32	green	as red
+0x128	u32	blue	as red
+0x12c	bool8	visible	stored where GetVisible reads; passed to every background constructor
+0x12d	bool8	has_alpha	stored where GetHasAlpha reads; CreateBackgrounds puts it in the texture description
+0x12e	bool8	framed	the background table copies it to entry +0x7a; EEUIBGenericBackground's factory (part-049) packs it as flag bit 0, and DrawBackground (0063eaa8) then draws the atlas frame's edges (0063e5d4) and corners; data: set on every dialog's generic background, clear on the in-game form's
+0x12f	bool8	large_corners	entry +0x7b, flag bit 1: DrawBackground draws the 28 × 38 corners (0063e77c) instead of the 7 × 7 ones (0063e443); data: set on the options and file dialogs
+0x130	bool8	title_bar	entry +0x7c, flag bit 2: DrawBackground leaves 18 pixels at the top and draws a title piece (0063e90f); data: set only on the ad banner
+0x131	pad:3	padding_0x131	UIBackgroundTable::Create (Low-Level Engine.dll 10063cf0) reads no byte of it; the record ends in a byte field, and the record is padded to a whole word; data: nonzero in 1 or more of the 167 records (such as 0x2, 0x28), values the converter left there [padding]

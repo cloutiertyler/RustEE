@@ -1,0 +1,7 @@
+offset	type	name	evidence
+0x0	text:100	name	data: NUL-terminated name, matching the TerrainGrayTextures names in converteroutput.log in record order (the log skips the empty record 0); no loader in Empire Earth.exe, EE-AOC.exe or rmvparse.exe reads this file (its path global DAT_008d1798 is never referenced)
+0x64	i32	converter_number	the loader (FUN_004d4bc3) does not copy it; data: 0 to 46 [unread]
+0x68	slot	slot	data: equals the record position (the log Value) in every used record; the empty record 0 has -1 here and an empty texture path
+0x6c	i32	color_red	data: 0..255; equals color_red of every dbterrain record whose gray_texture names this record
+0x70	i32	color_green	data: as color_red
+0x74	i32	color_blue	data: as color_red

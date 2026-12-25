@@ -1,0 +1,8 @@
+offset	type	name	evidence
+0x0	f32	float_value	FUN_004d6c57 (dbworld loader, EEWorldTable) copies each 28-byte record verbatim into an array by position; FUN_0048e829 returns a row's address and callers read this float (row 0x32 in FUN_005564fb, rows 0x51/0x52 in EEGameState_cpp_0052599b); each row is one tunable game constant
+0x4	f32	second_float_value	data: nonzero only in a few rows (36, 43, 81, 82), the second float of the same constant row (rows 81/82 hold 1.0/1.5 and 2.0/2.5)
+0x8	id	id	data: unique 0..87; converteroutput.log World[N] lists this value
+0xc	i32	index	data: equals the record position, -1 on the one empty record (73); callers address rows by this position
+0x10	i32	integer_value	FUN_0048e817 returns the int at row * 0x1c + 0x10 (rows 0x16, 0x1a, 0x1b, 0x30, 0x4c and 0x39 + n are read this way)
+0x14	i32	second_integer_value	FUN_00568aba returns the int at row * 0x1c + 0x14; FUN_005672ac reads row 0x1a with both FUN_00568aba and FUN_0048e817 (50 and 1200)
+0x18	bool32	flag	FUN_004d6c57 copies each 28-byte record verbatim to the rows at 00917bb8; every use of the rows (the accessors 0048e829, 0048e817, 00568aba, 00526bae, 005b9d91 included) reads +0, +4, +0x10 or +0x14; data: 1 in two rows, else 0 [unread: proven from every reference to the rows; notes/databases.md 3]

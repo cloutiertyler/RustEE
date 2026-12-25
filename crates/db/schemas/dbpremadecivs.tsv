@@ -1,0 +1,7 @@
+offset	type	name	evidence
+0x0	id	id	data: unique 1..21; converteroutput.log lists Premade Civs[0..20] in ascending order of this value (Babylon = 1, Assyrian Empire = 2, ...)
+0x4	i32	index	data: equals the record position 0..20
+0x8	text:100	name	FUN_0066987e compares this string (_mbscmp) with a civilization name to find its premade record; data: names match converteroutput.log
+0x6c	i32	checksum	FUN_0066987e sums the civilization bonus list (count plus each power code) and name characters and reports a match only when the sum equals this
+0x70	i32	display_string_id	FUN_00669654 passes it to UResourceFile::GetString for each premade civilization listed; FUN_0066987e returns it for the matched record; data: 31820..31840, one per record
+0x74	i32	group_string_id	FUN_006695fe selects the premade civilizations whose value equals a heading string id from manager+0x38f8, and FUN_00669654 lists them under that heading; FUN_0066932b compares it with manager+0x38fc; data: four values 31816..31819

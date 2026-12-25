@@ -1,0 +1,6 @@
+offset	type	name	evidence
+0x0	text:100	name	data: event names matching the table in converteroutput.log (Load Delete, Main Screen Open, ...)
+0x64	i32	converter_number	UIEvent::CreateControlEvents (Low-Level Engine.dll 1006e612) reads the record and not this word; data: 0 to 368 [unread; notes/databases.md 3]
+0x68	slot	event_id	UIEvent::CreateControlEvents skips records where it is negative and stores it as the event id UIManager::CreateControlEvent / CreateFormEvent turn into an event; data: equals the record's position, -1 in empty slots
+0x6c	ref:dbuicontrols	control	UIEvent::CreateControlEvents looks the control up in the UIControlsTable array by this position and appends the event to it; data: the named control matches the event (Load Delete -> Load's Delete Button)
+0x70	i32	trigger	UIControlsTable::CreateControlEvent passes it to UIControl::SetTriggerEvent as the trigger kind (data: 1000-1012; 1008 on buttons, 1001 on check boxes)

@@ -1,0 +1,12 @@
+[package]
+name = "sound"
+version = "0.1.0"
+description = "Empire Earth's sounds: WAV files and a fixed-point mixer, no_std, no allocation"
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

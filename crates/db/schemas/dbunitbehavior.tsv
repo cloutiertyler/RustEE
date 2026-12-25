@@ -1,0 +1,14 @@
+offset	type	name	evidence
+0x0	text:100	name	FUN_004d6a51 (dbunitbehavior loader, 0x7c-byte reads); data: matches the UnitBehavior names in converteroutput.log (Scout, Stand Ground, Guard, ...)
+0x64	i32	converter_number	FUN_004d6a51 reads only 0x68 to 0x72; data: 1 to 8 [unread]
+0x68	id	id	FUN_004d6a51 creates an EEUnitBehavior only when this is not negative and stores entries by record position; EEMSetUnitBehavior::Execute indexes the same vector to set a unit's behavior (unit+0x208); data: equals the position
+0x6c	bool8	moves_freely	FUN_004d6a51 copies bytes 0x6c..0x72 into EEUnitBehavior+4..+10; CanIMoveFreely (EEUnitClass::virtual_39 0061b677, id 2050) reads +4 (notes/actions.md 1.2); data: Scout, Harass, Cautious, Aggressive, Healing Hero
+0x6d	bool8	pursues_past_contact	EEUnitBehavior+7; CanIPursuePastInitialContactLOS (id 2051) reads it (notes/actions.md 1.2); data: Guard, Aggressive
+0x6e	bool8	assists_attacked_allies	FUN_004d6a51 copies this byte to EEUnitBehavior+8; when a unit is attacked, EEUnitClass::virtual_54 (00623450) makes nearby units of the same player whose behavior has +8 set attack the attacker (EEUGAttackUnit); data: set for Stand Ground, Guard, Harass, Cautious, Aggressive and Morale Hero, clear for Scout and Healing Hero
+0x6f	bool8	returns_to_contact	EEUnitBehavior+9; ReturnsToInitialContactLocation (id 2049) and the target scan's center read it (notes/actions.md 1.2); data: Guard, Morale Hero
+0x70	bool8	flees_when_attacked	EEUnitBehavior+10; ShouldIRun (20000) and CanFlee (2045) read it (notes/actions.md 1.2); data: Scout, Harass
+0x71	bool8	melee_moves_freely	EEUnitBehavior+5; FUN_004d6b5b reads it for melee classes (class+0x61a) in CanIMoveFreely (notes/actions.md 1.2); data: Guard, Morale Hero
+0x72	bool8	ranged_moves_freely	EEUnitBehavior+6; FUN_004d6b5b reads it for other classes in CanIMoveFreely (notes/actions.md 1.2); data: 0 in every stance
+0x73	pad:1	padding_0x73	FUN_004d6a51 copies no byte of it; alignment after the byte field before it, up to the next word; data: 0 in every record [padding]
+0x74	i32	unread_0x74	FUN_004d6a51 reads only 0x68 to 0x72; data: 0 in all eight records [unread]
+0x78	i32	unread_0x78	as unread_0x74 [unread]

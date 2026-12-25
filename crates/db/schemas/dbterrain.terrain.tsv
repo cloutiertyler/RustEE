@@ -1,0 +1,33 @@
+offset	type	name	evidence
+0x0	text:104	name	FUN_004d54a0 (terrain loader) copies the NUL-terminated leading string into the terrain name UString (object +4), which FUN_004d5723 prints in the converter log; values match the Terrain table names in converteroutput.log
+0x68	slot	slot	Copied to object +0x50; FUN_004d5d21 (terrain by position) returns null when it is negative; equals the record position in every used record, and empty records have -1 here, an empty texture path and stack garbage elsewhere
+0x6c	ref:dbterraingraytextures.gray_texture	gray_texture	Copied to object +0x4c; data: names the gray texture record by position (Grass 21 = Grass, Desert 4 = Desert, Ocean Water 18 = Ocean Water), and the RGB below equals that gray texture RGB in all 63 used records
+0x70	u32	name_string_id	Copied to object +0x54; FUN_00562afb passes it to UResourceFile::GetString to get the terrain display name; data: 4558..22024
+0x74	i32	tiles_per_texture	Copied to object +0x58 (FUN_004d54a0 reads it with name_string_id at 0x70); FUN_0051371f passes it as the third size of GETextureSet (+0x18), the tiles one texture spans: GETextureSet::GetTexture (10006132) picks the texture of tile (x, y) at ((x / it) mod columns, (y / it) mod rows) and GetTextureCoordinate (10006167) places the tile at (x mod it) / it within it; data: 1 in every used record, 0 in the empty ones
+0x78	i32	tile_class	Copied to object +0x5c; FUN_00512d13, FUN_0051357b and EEMap::Restore pass it to the tile slot-5 method (EETile::virtual_5) when painting or restoring a tile, and EEMap::Restore treats 9 specially; data: 9 for every cliff terrain, 5 for snow and ice, 11 for sand
+0x7c	i32	texture_columns	Copied to object +0x60; FUN_0051371f passes it as the first size of GETextureSet, FUN_004d579a and FUN_004d5a54 fill the set column by column, and the loader multiplies it by texture_rows to count the terrain textures (object +0x3c) and advance the running first-texture index (object +0x38); data: 2, 4 or 16
+0x80	i32	texture_rows	Copied to object +0x64; second size of the same GETextureSet grid; FUN_004d5934 loads columns times rows textures; data: 1, 2 or 4
+0x84	bool8	water	Copied to object +0x84; FUN_0051371f makes the terrain whose byte here is 1 the global water texture set for GETerrainMesh::SetGlobalWaterState; data: set only on Ocean Water
+0x85	u8	texture_load_option	Copied to object +0x86; FUN_004d586f puts it in the option block it passes to GETextureManager::LoadTexture for each terrain texture; data: always 0
+0x86	bool8	show_in_editor	Copied to object +0x85; the scenario editor terrain form (EEUIFSETerrain_cpp_0059b710) lists a terrain only when it is nonzero; data: 0 for the RM Ambients and cliff terrains
+0x87	pad:1	padding_0x87	FUN_004d54a0 copies no byte of it; alignment after the byte field before it, up to the next word; data: 0 in every record [padding]
+0x88	ref:dbterraintype	terrain_type	Copied to object +0x68; FUN_0051371f looks the type up with FUN_00513be7, and EESEACreateBlankMap::Execute and the cliff painter use it; data: Grass - Tufts names type 6 Grass - Tufts, Grass - Overgrown names type 53
+0x8c	ref:dbobjects:0	object_first_0	FUN_004d54a0 appends every dbobjects id from this to object_last_0 to the terrain object list (object +0x70) when both are nonzero and first <= last; FUN_00598b7a places random objects from that list and FUN_00562afb and FUN_004d59af check them against the unit class table DAT_009418a0; data: tree ids 337..342 on Forest - Spruce
+0x90	ref:dbobjects:0	object_first_1	Second range of the same object list (FUN_004d54a0)
+0x94	ref:dbobjects:0	object_first_2	Third range of the same object list (FUN_004d54a0)
+0x98	ref:dbobjects:0	object_last_0	Inclusive upper bound of the first object range (FUN_004d54a0)
+0x9c	ref:dbobjects:0	object_last_1	Inclusive upper bound of the second object range (FUN_004d54a0)
+0xa0	ref:dbobjects:0	object_last_2	Inclusive upper bound of the third object range (FUN_004d54a0)
+0xa4	i32	object_chance_percent	Copied to object +0x7c; FUN_00598b7a places an object from the list on a painted tile when URandomIntegers::Generate(1,100) is below it, and it and EESEACreateBlankMap::Execute skip object placement when it is not positive; data: 0, 1, 2, 5, 8, 15 or 100
+0xa8	i32	water_frame_milliseconds	Copied to object +0x44; FUN_0051371f passes the water terrain's as the third argument of GETerrainMesh::SetGlobalWaterState (+0x17c6c8, 80 until then), the milliseconds between water frames in GETerrainMesh::UpdateWaterAnimation (1003cca1); data: 100 on Ocean Water, 0 elsewhere
+0xac	i32	water_depth	Copied to object +0x80; FUN_0051371f negates it times the map scale (EEMap +0x1816d8) and passes it as the float argument of GETerrainMesh::SetGlobalWaterState for the water terrain; data: 4 on Ocean Water
+0xb0	i32	color_red	FUN_004d54a0 scales it by DAT_0082aae8 into the float at object +0x24; FUN_00514c21 and EEE3DVolcano_cpp_004f494b read the color; data: 0..255
+0xb4	i32	color_green	Scaled into object +0x28 by FUN_004d54a0, as color_red
+0xb8	i32	color_blue	Scaled into object +0x2c by FUN_004d54a0, as color_red
+0xbc	i32	unread_0xbc	FUN_004d54a0 does not copy it; data: 0 in all 79 records [unread]
+0xc0	f32	unread_0xc0	FUN_004d54a0 does not copy it; data: 0, or 22.2 in one record [unread]
+0xc4	f32	unread_0xc4	FUN_004d54a0 does not copy it; data: 0, or 33.3 in one record [unread]
+0xc8	u8	unread_0xc8	FUN_004d54a0 copies 0xcb and no byte of 0xc8 to 0xca [unread]; data: 0 in every record
+0xc9	u8	unread_0xc9	FUN_004d54a0 copies 0xcb and no byte of 0xc8 to 0xca [unread]; data: 0 in every record
+0xca	u8	unread_0xca	FUN_004d54a0 copies 0xcb and no byte of 0xc8 to 0xca [unread]; data: 0 in every record
+0xcb	bool8	objects_only	Copied to object +0x87; EESEAPaintTerrain::Execute skips repainting the tiles (FUN_00512c6a) when it is nonzero and only places the objects; data: 1 on the forests and ambient brushes

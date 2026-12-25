@@ -1,0 +1,12 @@
+[package]
+name = "texture"
+version = "0.1.0"
+description = "Empire Earth's textures (.sst containers and .tga images): no_std, no allocation"
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

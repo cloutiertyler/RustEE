@@ -1,0 +1,33 @@
+[package]
+name = "app"
+version = "0.1.0"
+description = "The game's executable: the only crate that depends on the platform layer."
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "empire-earth"
+path = "src/main.rs"
+
+[dependencies]
+platform = { path = "../platform" }
+db = { path = "../db" }
+scenario = { path = "../scenario" }
+rts_engine = { path = "../rts_engine" }
+game = { path = "../game" }
+lockstep = { path = "../lockstep" }
+lan = { path = "../lan" }
+sound = { path = "../sound" }
+bink = { path = "../bink" }
+ssa = { path = "../ssa" }
+random_map = { path = "../random_map" }
+render = { path = "../render" }
+view = { path = "../view" }
+world_builder = { path = "../world_builder" }
+texture = { path = "../texture" }
+model = { path = "../model" }
+tai = { path = "../tai" }
+
+[lints]
+workspace = true

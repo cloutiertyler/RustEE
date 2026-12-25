@@ -1,0 +1,47 @@
+offset	type	name	evidence
+0x0	text:100	name	data: matches Name in the Tech Tree Table of converteroutput.log (Player owned Wolf, Rock Thrower, b Tower - Stone ...) for every used record; empty slots hold an empty string
+0x64	i32	converter_number	FUN_005bec77 does not copy it; data: -1 to 1289 (653 distinct values) [unread]
+0x68	id:0	tech_id	FUN_005bec77 (tech loader) copies it to node sub-object +0x4c, the key FUN_004019a1/FUN_005bdfc1 look techs up by, and derives the node's epoch as id/1000-1; data: matches Value(N) in converteroutput.log, unique among used records, 0 in empty slots (so not an id column)
+0x6c	i32	epoch	data: the epoch the tech belongs to (0 Prehistoric .. 13 Nano), equal to tech_id/1000-1 except for a few hero scenery records; FUN_005bec77 ignores it and computes the epoch from tech_id
+0x70	i32	end_epoch	FUN_005bec77 copies it to node+0x18; data: the second number of From(a to b) in converteroutput.log (Rock Thrower 1, most techs 14 meaning never)
+0x74	ref:dbevents.event	research_event	FUN_005bec77 copies it to sub-object +0x50; EETechTreeNode::virtual_5 and FUN_005bb475 look it up in the dbevents list table (DAT_0093b1b8, 1,500 entries) and apply that event's dbeffects records; EEUIFMGStatusButton::GetHelpString also passes it to UResourceFile::GetString; -1 for none
+0x78	ref:dbevents.event	available_event	FUN_005bec77 copies it to sub-object +0x54; FUN_005bf4c8 (and FUN_005bdbac for an epoch node) passes it to RunTechEvent (005ba072), which applies that dbevents entry's effects, when it sets the node's +5 flag (made available); -1 or 0 in every shipped record
+0x7c	i32	cost_wood	FUN_005bec77 copies it to sub-object +0x28; EETechTreeNode::virtual_3 returns sub-object +0x1c+resource*4 as the base cost of resource 3, which FUN_005be9f9 labels with string 0x75a5 (Wood in Language.dll); data: House 50, Barracks 225
+0x80	i32	cost_stone	sub-object +0x2c, resource 4 in EETechTreeNode::virtual_3, labelled by string 0x75a6 (Stone) in FUN_005be9f9; data: b Tower - Stone 175
+0x84	i32	unread_0x84	FUN_005bec77 does not copy it; data: 0, or 100000 in two records [unread]
+0x88	i32	cost_gold	sub-object +0x30, resource 5 in EETechTreeNode::virtual_3, labelled by string 0x75a7 (Gold) in FUN_005be9f9
+0x8c	i32	unread_0x8c	FUN_005bec77 does not copy it; data: 0 in all 4412 records [unread]
+0x90	i32	cost_iron	sub-object +0x34, resource 6 in EETechTreeNode::virtual_3, labelled by string 0x75a8 (Iron) in FUN_005be9f9
+0x94	i32	cost_food	sub-object +0x24, resource 2 in EETechTreeNode::virtual_3, labelled by string 0x75a4 (Food) in FUN_005be9f9; FUN_00491e5a sums the five costs from +0x24; data: Citizen 50
+0x98	i32	build_time_milliseconds	FUN_005bec77 copies it to sub-object +0x58, which EETechTreeEpoch::virtual_4 returns as the research time (halved under one game setting); data: Citizen 28000, epochs 120000..185000, so milliseconds
+0x9c	ref:dbtechtree.tech:0	prerequisite_tech_id_1	sub-object +0x5c; FUN_005bec77 sets availability bit 2 when it is 0, FUN_005bf283 sets the bit when this tech id is researched, and the node opens when all five bits are set; FUN_005bf080 follows it recursively as a dependency; data: tech ids (Inquisition requires 2052) or 0 for none
+0xa0	ref:dbtechtree.tech:0	prerequisite_tech_id_2	sub-object +0x60, availability bit 4, otherwise as prerequisite_tech_id_1; 0 in every shipped record
+0xa4	ref:dbtechtree.tech:0	prerequisite_tech_id_3	sub-object +0x64, availability bit 8, otherwise as prerequisite_tech_id_1; 0 in every shipped record
+0xa8	ref:dbtechtree.tech:0	prerequisite_tech_id_4	sub-object +0x68, availability bit 0x10, otherwise as prerequisite_tech_id_1; 0 in every shipped record
+0xac	i32	object	sub-object +0x6c; the game indexes its unit classes by object id with it (EEMResearchTechnology::Execute, FUN_005e8908, EEUIFMGStatusButton::GetHelpString) and EETechTreeNode::virtual_5 unlocks that class when the tech completes; data: Citizen -> object 32, Rock Thrower -> 170; -1 or 0 for none (GetHelpString treats values below 1 as no object); a dbobjects position, but the Test record (1081) names 754, past the 724 records, so not a ref
+0xb0	i32	button	FUN_005bec77 resolves it with FUN_005bb037 (buttons by position) into node+0x10; data: matches Button(N) in converteroutput.log; a dbbuttons position, but empty tech slots hold 1, which is an empty button slot, so not a ref
+0xb4	bool8	creates_object	sub-object +0x7c; EETechTreeNode::virtual_5 unlocks object only when set, EETechTreeNode::virtual_3 applies unit-class cost modifiers only when set; data: set for units and buildings
+0xb5	bool8	counts_toward_next_epoch	sub-object +0x7d; EETechTree::virtual_4 calls FUN_005bd9b8 for a completed tech with this set, which counts toward the next epoch's epoch_advance_count_required
+0xb6	pad:2	padding_0xb6	FUN_005bd6a8 copies no byte of it; alignment after the byte field before it, up to the next word; data: nonzero in 2 or more of the 4412 records (such as 0x1d), values the converter left there [padding]
+0xb8	i32	name_string_id	sub-object +0x74; EEUIFMGStatusButton::GetHelpString passes it to UResourceFile::GetString for techs that make no object; data: Language.dll string 9044 is Philosophy's description, 9157 Firestorm
+0xbc	i32	kind	sub-object +0x48; EEMResearchTechnology::Execute researches kinds 0, 2, 7, 8 at a building, GetHelpString shows a Power cost and calamity for 5, EETechTreeNode::virtual_1 and virtual_3 time-gate and rescale kind 4; data: 0 research, 1 unit or building, 4 wonder or foundation, 5 calamity or battle cry, 6 wall, 7 upgrade, 9 garrison or storage upgrade (2 is the epoch kind)
+0xc0	i32	cost_resource_7	FUN_005bec77 copies it to sub-object +0x38, which EETechTreeNode::GetCost (005be8b4) returns as sub-object +0x1c+type*4 for resource type 7 (beyond the five stockpiled types 2..6, notes/economy.md 1.1); 0 in every shipped record
+0xc4	i32	cost_resource_8	sub-object +0x3c, resource type 8 in EETechTreeNode::GetCost, otherwise as cost_resource_7; 0 in every shipped record
+0xc8	i32	node_word_0x70	FUN_005bec77 copies it to the node's +0x70; data: 0 in all records; read beside cost_resource_7 and cost_resource_8 by EEPlayer::CanAffordCostEntry (00556ed1) and PayCost (0055be2c): the value the player's statistic row named by +0x3c must reach for the alternative resource named by +0x38 to be taken (game::techs, alternative)
+0xcc	i32	calamity_index	sub-object +0x44; for kind 5 EEUIFMGStatusButton::GetHelpString passes it to EECalamityManager_cpp_004a8fb7 to fetch the calamity; data: 0..22, set only on kind 5 records, a position in dbcalamity (23 records)
+0xd0	i32	hotkey_index	sub-object +0x78; FUN_00652668 returns the UIHotKey at this index in UIHotKey::sHotKey when positive, used by EEUIFMGStatusButton::GetHelpString for the button's hot key name; -1 for none
+0xd4	u32	unread_0xd4	FUN_005bec77 does not copy it; data: 0, or 0x210200 in one record (stack residue) [unread]
+0xd8	u32	unread_0xd8	as unread_0xd4; data: 0 or 0x1004 [unread]
+0xdc	u32	unread_0xdc	as unread_0xd4; data: 0 or 0x220200 [unread]
+0xe0	u32	unread_0xe0	as unread_0xd4; data: 0 or 0x1004 [unread]
+0xe4	f32	second_producer_factor	EETechTreeNode::Build_005bec77 (read from the disassembly at 005bee52..005bee74) loads it for the tech's second producer (tech_list entry 1): that producer's price is each resource's cost times it, truncated (fild, fmul, _ftol 0053ba92), in the node's table keyed by the producer's object, which EETechTreeNode::GetCost (005be8b4) takes before the record's cost; the first producer and those past the fifth take 1.0 (fld1); data: 1.0 or 0.0 (0.0 e.g. for Irrigation at object 698); no game reads the prices it makes (notes/economy.md 4.4)
+0xe8	f32	third_producer_factor	As second_producer_factor, for the tech's third producer (tech_list entry 2); data: 1.0 or 0.0
+0xec	f32	fourth_producer_factor	As second_producer_factor, for the tech's fourth producer (tech_list entry 3); data: 1.0 or 0.0
+0xf0	f32	fifth_producer_factor	As second_producer_factor, for the tech's fifth producer (tech_list entry 4); data: 1.0 or 0.0
+0xf4	bool8	listed	sub-object +0x7e; EESETSETPlayerTechnology (scenario editor) lists only techs with it set and EESETSCTPlayerResearch skips set ones that make no object; data: 0 only for foundations, scaffolding and a placeholder
+0xf5	bool8	editor_only	sub-object +0x7f; FUN_005bec77 then sets node+0x1e, which EETechTreeNode::virtual_1 requires clear for availability, and FUN_005bb959 treats such techs separately; data: set for scenery (names in parentheses) and scenario objects (x Camera Object)
+0xf6	pad:2	padding_0xf6	FUN_005bd6a8 copies no byte of it; alignment after the byte field before it, up to the next word; data: nonzero in 3761 or more of the 4412 records (such as 0x2, 0x25, 0x10), values the converter left there [padding]
+0xf8	i32	unread_0xf8	FUN_005bec77 does not copy it; data: 0 in all records [unread]
+0xfc	i32	unread_0xfc	as unread_0xf8 [unread]
+0x100	u32	unread_0x100	FUN_005bec77 does not copy it; data: 0, or 0x12eddc (stack residue) in 3760 records [unread]
+0x104	ref:dbobjects:0	last_producer	FUN_005bec77 copies it to sub-object +0x40; data: equals the last entry of the record's tech_list (the objects that build or research it, Parents in converteroutput.log) in every used record, 0 when that list is empty; [unread: no read of the node data's +0x40; notes/databases.md 3]

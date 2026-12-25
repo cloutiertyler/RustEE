@@ -1,0 +1,12 @@
+[package]
+name = "bink"
+version = "0.1.0"
+description = "Bink movies (.bik): the container, video and audio decoding; no_std, no allocation"
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

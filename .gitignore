@@ -1,0 +1,5 @@
+/target/
+.DS_Store
+# Your own copy of Empire Earth's files. Never commit them.
+/game
+/binaries

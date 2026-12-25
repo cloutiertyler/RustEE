@@ -1,0 +1,28 @@
+[package]
+name = "platform"
+version = "0.1.0"
+description = "The platform layer: a window, a framebuffer and input, bound to the operating system's own interfaces. The one crate allowed unsafe (AGENTS.md, the platform exemption)."
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+
+# Not `[lints] workspace = true`: the workspace forbids unsafe, and this crate is the exemption.
+# Everything else the workspace lints ask for is restated here.
+[lints.rust]
+unsafe_code = "allow"
+missing_debug_implementations = "warn"
+unused_qualifications = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+cast_possible_truncation = "warn"
+large_stack_arrays = "warn"
+too_many_lines = "warn"
+undocumented_unsafe_blocks = "deny"
+
+# AppKit's windows need the main thread, which the usual harness does not give a test.
+[[test]]
+name = "window"
+harness = false

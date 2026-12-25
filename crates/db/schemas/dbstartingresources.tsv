@@ -1,0 +1,10 @@
+offset	type	name	evidence
+0x0	text:100	name	data: NUL-terminated name matching the StartingResources names in converteroutput.log (record 0 is an empty template)
+0x64	id	id	data: unique; converteroutput.log lists StartingResources[0..4] in ascending order of this value (Standard - Low = 1 ... Tournament - Defensive = 7); the empty template record has -1
+0x68	i32	index	FUN_004d4bc3 (dbstartingresources loader) skips a record when this is negative and otherwise appends an EEStartingResources object; data: 1..5, -1 on the empty template
+0x6c	i32	name_string_id	FUN_004d4bc3 copies it to EEStartingResources+0x18; data: 7147..7151, consecutive string table ids, one per record
+0x70	i32	food	FUN_004d4bc3 copies it to EEStartingResources+0x4; FUN_0052f853 (score summary) and FUN_005d3d70 read +0x4 for resource attribute 7, the first of the five stockpiled resources; name assumes the usual Food, Wood, Stone, Gold, Iron order (low presets start with 0 of the last two)
+0x74	i32	wood	FUN_004d4bc3 copies it to EEStartingResources+0x8; read for resource attribute 8 by the same code as 0x70
+0x78	i32	stone	FUN_004d4bc3 copies it to EEStartingResources+0xc; read for resource attribute 10 by the same code as 0x70
+0x7c	i32	gold	FUN_004d4bc3 copies it to EEStartingResources+0x10; read for resource attribute 9 by the same code as 0x70 (scored at 1/8 instead of 1/10, like 0x80)
+0x80	i32	iron	FUN_004d4bc3 copies it to EEStartingResources+0x14; read for resource attribute 11 by the same code as 0x70

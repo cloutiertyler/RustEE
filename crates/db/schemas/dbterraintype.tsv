@@ -1,0 +1,10 @@
+offset	type	name	evidence
+0x0	text:100	name	data: NUL-terminated name in every record, matching the TerrainType table names in converteroutput.log in record order (Grass, Desert, Rock, ...)
+0x64	i32	converter_number	FUN_004d5e16 does not copy it; data: 1 to 55 [unread]
+0x68	id	id	FUN_004d5e16 (terrain type loader) copies it to object +8; equals the record's position, and terrain records select their type by this position (FUN_00513be7 indexes the type array with terrain +0x68)
+0x6c	i32	terrain_color_first	Copied to object +0xc; FUN_0051371f (map color setup) and the scenario editor terrain form EEUIFSETerrain_cpp_0059b710 iterate terrain colors from this index to terrain_color_last and register them as the type's GETerrainMesh color set. Refers to dbterraincolor by position
+0x70	i32	terrain_color_last	Copied to object +0x10; inclusive upper bound of the terrain color range above. Refers to dbterraincolor by position
+0x74	i32	name_string_id	FUN_004d5e16 copies it to the terrain type's +0x14; data: 21051 to 22017, ids in the string table; [unread: the types sit in the vector 008d1ffc (getter 00513be7), through which only +0, +4, +0xc, +0x10 and +0x1c are read; notes/databases.md 3]
+0x78	i32	sentinel_or_small_0x18	FUN_004d5e16 copies it to the terrain type's +0x18; data: 999999999 in most records, else 9 to 0xef; [unread: the types sit in the vector 008d1ffc (getter 00513be7), through which only +0, +4, +0xc, +0x10 and +0x1c are read; notes/databases.md 3]
+0x7c	bool8	show_in_editor	Copied as a byte to object +0x1c; the scenario editor terrain form (EEUIFSETerrain_cpp_0059b710) adds a terrain type to its EESEUITerrainTypeLB list only when it is nonzero
+0x7d	pad:3	padding_0x7d	FUN_004d5e16 reads no byte of it; the record ends in a byte field, and the record is padded to a whole word; data: nonzero in 1 or more of the 54 records (such as 0x10), values the converter left there [padding]

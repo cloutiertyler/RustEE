@@ -1,0 +1,19 @@
+offset	type	name	evidence
+0x0	text:100	name	data: NUL-terminated name, matching the Color Table names in converteroutput.log
+0x64	id	id	data: unique 1..70 (one gap), one more than the record position
+0x68	i32	index	data: equals the record position 0..68; FUN_004d0508 (loader) stores records by position in DAT_008cfa74, which FUN_00526b85/FUN_00516a1e/FUN_005169f5 index by a player color number (unit +0x5ac, player +0x104)
+0x6c	f32	red	FUN_004d0508 copies 0x6c..0x74 to color object +0x4..+0xc; FUN_00526b85 returns that triple as the color for a color index and FUN_0056ab3f compares it with the player RGB at +0x438; FUN_004d063f looks a color up by this exact triple. data: 0..1
+0x70	f32	green	as red, second component
+0x74	f32	blue	as red, third component
+0x78	f32	minimap_red	FUN_004d0508 copies 0x78..0x80 to color object +0x10..+0x18 and a scaled copy to +0x1c..+0x24; FUN_005169f5 (scaled) and FUN_00516a1e (unscaled) return it to FUN_00513eea/FUN_00515d68, which plot units into a 64-wide minimap cell grid with GEPackColor
+0x7c	f32	minimap_green	as minimap_red, second component
+0x80	f32	minimap_blue	as minimap_red, third component
+0x84	f32	extra_float_0x28	FUN_004d0508 copies it to the colour entry's +0x28, after the minimap colour (stored times 0.6 at +0x1c); data: 0 to 1; [unread: the entries sit in the vector 008cfa74, whose readers (00526b85, 005169f5, 00516a1e, 004d063f) stop at +0x24; notes/databases.md 3]
+0x88	f32	extra_float_0x2c	FUN_004d0508 copies it to the colour entry's +0x2c; data: 0 to 1; [unread: the entries sit in the vector 008cfa74, whose readers (00526b85, 005169f5, 00516a1e, 004d063f) stop at +0x24; notes/databases.md 3]
+0x8c	f32	extra_float_0x30	FUN_004d0508 copies it to the colour entry's +0x30; data: 0 to 1; [unread: the entries sit in the vector 008cfa74, whose readers (00526b85, 005169f5, 00516a1e, 004d063f) stop at +0x24; notes/databases.md 3]
+0x90	i32	unread_0x90	FUN_004d0508 copies nothing from 0x90; data: 0 in all 70 records [unread]
+0x94	i32	unread_0x94	as unread_0x90 [unread]
+0x98	i32	unread_0x98	as unread_0x90 [unread]
+0x9c	i32	unread_0x9c	as unread_0x90 [unread]
+0xa0	i32	unread_0xa0	as unread_0x90 [unread]
+0xa4	i32	unread_0xa4	as unread_0x90 [unread]
