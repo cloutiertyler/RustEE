@@ -923,7 +923,8 @@ impl core::fmt::Debug for Audio {
 }
 
 impl Audio {
-    /// Opens the system's sound output at `rate` frames a second.
+    /// Opens the system's sound output at `rate` frames a second. On macOS and Windows one that
+    /// does not open yet is no error: the samples go unheard, in time, and it is tried again.
     pub fn open(rate: u32) -> Result<Audio, Error> {
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         {

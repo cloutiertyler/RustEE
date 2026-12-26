@@ -60,6 +60,12 @@ unsafe extern "C" {
 #[derive(Clone, Copy, Debug)]
 struct Point(f64, f64);
 
+/// `NSRect`: the origin, then the size.
+#[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+struct Rect(f64, f64, f64, f64);
+
 /// A left button event (`kind`: 1 down, 2 up, 6 dragged) at `at`, in points from the bottom left
 /// of the window numbered `window`. Nothing is told the system, and nobody's mouse moves.
 #[cfg(target_os = "macos")]
@@ -89,6 +95,33 @@ fn button_event(kind: u64, at: (f64, f64), window: isize) -> *mut c_void {
     };
     assert!(!event.is_null(), "an event");
     event
+}
+
+/// Puts `window`'s frame, whose content is `content` tall, in the top left corner of the main
+/// screen, where a made event's place in the window and on the screen are the same.
+///
+/// A Quartz event holds both places, from the top left, and AppKit reads `locationInWindow` from
+/// the one in the window. The window server writes both for a real press. For a made one AppKit
+/// writes them itself, and on macOS 26.7.3 (GitHub's Mac, 2026-12-26) an event that had been
+/// through the queue came back with its screen place for both: pressed at (399, 150) of a window
+/// 332 tall whose corner was at (120, 120), it read (519, 332 - 498). In the corner the event says
+/// what a real one would, whichever of the two is read.
+#[cfg(target_os = "macos")]
+fn to_corner(window: &mut platform::Window, native: *mut c_void, content: f64) {
+    type Frame = unsafe extern "C" fn(*mut c_void, *mut c_void) -> Rect;
+    let frame = || {
+        // SAFETY: `frame` takes nothing and returns a rectangle, sent to the live window.
+        unsafe {
+            let frame: Frame = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+            frame(native, sel_registerName(c"frame".as_ptr().cast()))
+        }
+    };
+    let (width, title) = (frame().2, frame().3 - content);
+    assert!(title > 0.0, "a title bar");
+    let screen = window.screens()[0].frame;
+    window.place((0.0, screen.3 - title - content, width, content));
+    let placed = frame();
+    assert_eq!((placed.0, placed.1 + placed.3), (0.0, screen.3), "in the corner: {placed:?}");
 }
 
 /// Puts a [`button_event`] at the end of this program's own queue.
@@ -140,6 +173,7 @@ fn check_edges(app: *mut c_void) {
     let last = send(windows, b"lastObject\0", std::ptr::null_mut());
     let number = send(last, b"windowNumber\0", std::ptr::null_mut()) as isize;
     assert!(number > 0, "the window server knows it");
+    to_corner(&mut window, last, 300.0);
     let before = window.placement().expect("a window");
     let mut events = Vec::new();
     post(app, 1, (399.0, 150.0), number);
@@ -169,9 +203,6 @@ fn check_edges(app: *mut c_void) {
 /// The window's close button, its middle in window points, and whether it is lit.
 #[cfg(target_os = "macos")]
 fn close_button(window: *mut c_void) -> (*mut c_void, (f64, f64)) {
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct Rect(f64, f64, f64, f64);
     type Bounds = unsafe extern "C" fn(*mut c_void, *mut c_void) -> Rect;
     type Convert = unsafe extern "C" fn(*mut c_void, *mut c_void, Rect, *mut c_void) -> Rect;
     type Button = unsafe extern "C" fn(*mut c_void, *mut c_void, u64) -> *mut c_void;
@@ -211,6 +242,7 @@ fn check_buttons(app: *mut c_void) {
     let windows = send(app, b"windows\0", std::ptr::null_mut());
     let last = send(windows, b"lastObject\0", std::ptr::null_mut());
     let number = send(last, b"windowNumber\0", std::ptr::null_mut()) as isize;
+    to_corner(&mut window, last, 300.0);
     let (button, middle) = close_button(last);
     assert!(middle.1 > 300.0, "in the title bar: {middle:?}");
     let watchdog = std::thread::spawn(|| {

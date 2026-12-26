@@ -11,6 +11,11 @@
 //! away), so Core Audio's word that the device died, or that the default output changed, has the
 //! watch look again after a fifth of a second rather than a second.
 //! Several outputs of the process may play on one device (`LISTENED`).
+//!
+//! An output that does not open, the first time or again, is tried again in the same way: Core
+//! Audio may refuse a device it is still setting up, and there may be none yet. Until one opens
+//! the samples go at the rate they would have played, unheard (`Unheard`), as on Windows, so the
+//! game's sounds and a movie go on in time.
 
 use crate::output_watch::Watch;
 use std::collections::VecDeque;
@@ -286,9 +291,34 @@ struct Waiting {
     /// Buffers taken, and how many of them the samples ran out in.
     taken: u64,
     underruns: u64,
+    /// While no output is open, how the samples go without one.
+    unheard: Option<Unheard>,
+}
+
+/// No output: when that began (nanoseconds of the output's clock), and the stereo frames that
+/// have gone since.
+#[derive(Debug, Clone, Copy)]
+struct Unheard {
+    since: u64,
+    gone: u64,
 }
 
 impl Waiting {
+    /// Without an output, lets go of the samples that would have played by `now` at `rate` frames
+    /// a second; what had not come by then is not waited for.
+    fn pass(&mut self, now: u64, rate: u32) {
+        assert!(rate > 0, "a rate");
+        let Some(unheard) = self.unheard.as_mut() else { return };
+        let elapsed = u128::from(now.saturating_sub(unheard.since));
+        let due = u64::try_from(elapsed * u128::from(rate) / 1_000_000_000).unwrap_or(u64::MAX);
+        let due = due.max(unheard.gone);
+        let samples = usize::try_from((due - unheard.gone).saturating_mul(2));
+        unheard.gone = due;
+        let count = samples.unwrap_or(usize::MAX).min(self.samples.len()) & !1;
+        self.samples.drain(..count);
+        assert_eq!(self.samples.len() % 2, 0, "whole stereo frames");
+    }
+
     /// Fills `out` (whole stereo frames) with the samples waiting, then a short fade and silence
     /// where there are none.
     fn fill(&mut self, out: &mut [i16]) {
@@ -326,6 +356,13 @@ fn locked(shared: &Shared) -> MutexGuard<'_, Waiting> {
     shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Why an output did not open: the call that failed, and Core Audio's answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Refused {
+    call: &'static str,
+    status: i32,
+}
+
 /// An AudioQueue playing from the shared samples.
 struct Output {
     queue: Queue,
@@ -341,11 +378,7 @@ unsafe impl Send for Output {}
 
 impl Output {
     /// Opens the system's output at `rate` and starts it: the default output, or `named`.
-    fn open(
-        rate: u32,
-        shared: &Arc<Shared>,
-        named: Option<Device>,
-    ) -> Result<Output, crate::Error> {
+    fn open(rate: u32, shared: &Arc<Shared>, named: Option<Device>) -> Result<Output, Refused> {
         listen_for_default_output();
         let format = Format {
             sample_rate: f64::from(rate),
@@ -379,7 +412,7 @@ impl Output {
         if status != 0 || queue.is_null() {
             // SAFETY: the queue was not made, so nothing else holds this reference.
             unsafe { drop(Arc::from_raw(user_data)) };
-            return Err(crate::Error::System);
+            return Err(Refused { call: "AudioQueueNewOutput", status });
         }
         let mut output = Output { queue, user_data, listened: None };
         if let Some(device) = named {
@@ -397,7 +430,7 @@ impl Output {
                 )
             };
             if status != 0 {
-                return Err(crate::Error::System);
+                return Err(Refused { call: "AudioQueueSetProperty", status });
             }
         }
         let device = named.map(|device| device.id).or_else(default_output);
@@ -408,7 +441,7 @@ impl Output {
             let status =
                 unsafe { AudioQueueAllocateBuffer(output.queue, BUFFER_FRAMES * 4, &mut buffer) };
             if status != 0 || buffer.is_null() {
-                return Err(crate::Error::System);
+                return Err(Refused { call: "AudioQueueAllocateBuffer", status });
             }
             // Prime it by running the callback once: silence as the program starts, the samples
             // waiting when the output is opened again.
@@ -419,7 +452,7 @@ impl Output {
         // SAFETY: the queue is live and primed; null asks to start as soon as possible.
         let status = unsafe { AudioQueueStart(output.queue, std::ptr::null()) };
         if status != 0 {
-            return Err(crate::Error::System);
+            return Err(Refused { call: "AudioQueueStart", status });
         }
         assert!(!output.queue.is_null(), "a live queue");
         Ok(output)
@@ -453,9 +486,11 @@ fn words() -> (u64, u64) {
 pub struct Audio {
     rate: u32,
     shared: Arc<Shared>,
-    /// The output playing; none while it is opened again, or when that failed.
+    /// The output playing; none while it is opened again, or when it did not open.
     output: Option<Output>,
-    opening: Option<JoinHandle<Option<Output>>>,
+    opening: Option<JoinHandle<Result<Output, Refused>>>,
+    /// Why it did not open the last time that failed.
+    refused: Option<Refused>,
     watch: Watch,
     clock: crate::Clock,
     /// Core Audio's words about devices (`DEFAULT_CHANGES`, `DEVICES_GONE`) as last seen.
@@ -463,13 +498,16 @@ pub struct Audio {
 }
 
 impl Audio {
+    /// Opens the default output at `rate`. One that does not open yet is no reason to fail: it is
+    /// tried again as samples are pushed.
     pub fn open(rate: u32) -> Result<Audio, crate::Error> {
         let audio = Audio::open_on(rate, None)?;
-        assert!(audio.output.is_some(), "playing on the default output");
+        assert!(audio.output.is_some() != audio.refused.is_some(), "playing, or why not");
         Ok(audio)
     }
 
-    /// Opens the output at `rate` on `named`, or on the default output.
+    /// Opens the output at `rate` on `named`, or on the default output; tried again, it is the
+    /// default one.
     fn open_on(rate: u32, named: Option<Device>) -> Result<Audio, crate::Error> {
         if rate == 0 {
             return Err(crate::Error::BadFrame);
@@ -477,11 +515,40 @@ impl Audio {
         let clock = crate::Clock::start()?;
         let shared = Arc::new(Shared::default());
         let words_seen = words();
-        let output = Some(Output::open(rate, &shared, named)?);
-        let watch = Watch::new(clock.nanoseconds());
-        assert!(output.is_some(), "an open output");
-        assert!(Arc::strong_count(&shared) == 2, "shared with the queue alone");
-        Ok(Audio { rate, shared, output, opening: None, watch, clock, words_seen })
+        let opened = Output::open(rate, &shared, named);
+        let now = clock.nanoseconds();
+        let watch = Watch::new(now);
+        let (output, opening, refused) = (None, None, None);
+        let mut audio = Audio { rate, shared, output, opening, refused, watch, clock, words_seen };
+        audio.settle(opened, now);
+        if audio.output.is_none() {
+            // A device still being set up is ready in a moment.
+            audio.watch.hasten(now);
+        }
+        let holders = 1 + usize::from(audio.output.is_some());
+        assert!(Arc::strong_count(&audio.shared) == holders, "shared with the queue alone");
+        Ok(audio)
+    }
+
+    /// Takes what came of opening the output at `now`: it plays, or the samples go unheard until
+    /// it is tried again. A new reason is told once.
+    fn settle(&mut self, opened: Result<Output, Refused>, now: u64) {
+        assert!(self.output.is_none(), "one output at a time");
+        match opened {
+            Ok(output) => {
+                self.output = Some(output);
+                locked(&self.shared).unheard = None;
+            }
+            Err(refused) => {
+                if self.refused != Some(refused) {
+                    let Refused { call, status } = refused;
+                    eprintln!("no sound output opened ({call}: {status}); it is tried again");
+                }
+                self.refused = Some(refused);
+                locked(&self.shared).unheard.get_or_insert(Unheard { since: now, gone: 0 });
+            }
+        }
+        assert!(self.output.is_some() || self.refused.is_some(), "playing, or why not");
     }
 
     /// Queues interleaved stereo samples to play; returns how many were accepted (the queue
@@ -500,10 +567,12 @@ impl Audio {
     /// Opens the output again when it has stopped taking samples, without waiting for it.
     fn keep_open(&mut self) {
         assert!(self.opening.is_none() || self.output.is_none(), "one output at a time");
-        if self.opening.as_ref().is_some_and(JoinHandle::is_finished) {
-            let opened = self.opening.take().and_then(|thread| thread.join().ok());
-            self.output = opened.flatten();
+        if let Some(thread) = self.opening.take_if(|thread| thread.is_finished()) {
+            let panicked = Refused { call: "its thread", status: 0 };
+            let opened = thread.join().unwrap_or(Err(panicked));
+            self.settle(opened, self.clock.nanoseconds());
         }
+        locked(&self.shared).pass(self.clock.nanoseconds(), self.rate);
         if self.opening.is_some() {
             return;
         }
@@ -524,7 +593,7 @@ impl Audio {
         let (rate, shared, stopped) = (self.rate, Arc::clone(&self.shared), self.output.take());
         let open = move || {
             drop(stopped);
-            Output::open(rate, &shared, None).ok()
+            Output::open(rate, &shared, None)
         };
         self.opening = std::thread::Builder::new().name("audio output".to_owned()).spawn(open).ok();
         assert!(self.output.is_none(), "the stopped output is given up");
@@ -532,7 +601,9 @@ impl Audio {
 
     /// Samples waiting to play.
     pub fn queued(&self) -> usize {
-        let queued = locked(&self.shared).samples.len();
+        let mut waiting = locked(&self.shared);
+        waiting.pass(self.clock.nanoseconds(), self.rate);
+        let queued = waiting.samples.len();
         assert!(queued <= QUEUED_MAX, "a bounded queue");
         assert!(queued % 2 == 0, "whole stereo frames");
         queued
@@ -567,7 +638,7 @@ extern "C" fn refill(user_data: *mut c_void, queue: Queue, buffer: *mut QueueBuf
 
 #[cfg(test)]
 mod tests {
-    use super::{Audio, AudioQueuePause, DEVICES_GONE, Device, FADE_FRAMES, Waiting};
+    use super::{Audio, AudioQueuePause, DEVICES_GONE, Device, FADE_FRAMES, Unheard, Waiting};
     use std::ffi::c_void;
     use std::sync::atomic::Ordering;
     use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -604,15 +675,72 @@ mod tests {
         assert_eq!((waiting.underruns, waiting.taken), (1, 4), "once");
     }
 
+    /// With no output the samples go at their rate: 10 ms at 44,100 Hz is 441 frames, each call
+    /// takes what came due since the last, and an empty queue is not made up for later. With one
+    /// they are left to it.
+    #[test]
+    fn without_an_output_the_samples_still_go_at_their_rate() {
+        const MILLISECOND: u64 = 1_000_000;
+        let mut waiting = Waiting::default();
+        waiting.samples.extend([1i16; 2 * 1000]);
+        waiting.pass(10 * MILLISECOND, 44_100);
+        assert_eq!(waiting.samples.len(), 2 * 1000, "the output's to take");
+        waiting.unheard = Some(Unheard { since: 5 * MILLISECOND, gone: 0 });
+        for now in [15, 15, 7] {
+            waiting.pass(now * MILLISECOND, 44_100);
+            assert_eq!(waiting.samples.len(), 2 * (1000 - 441), "10 ms, once");
+        }
+        waiting.pass(1005 * MILLISECOND, 44_100);
+        assert_eq!(waiting.samples.len(), 0, "all of it, and no more than there was");
+        waiting.samples.extend([1i16; 2 * 1000]);
+        waiting.pass(1015 * MILLISECOND, 44_100);
+        assert_eq!(waiting.samples.len(), 2 * (1000 - 441), "the gap is not made up for");
+    }
+
+    /// An output refused when it is first opened (here for naming a device that does not exist, as
+    /// Core Audio may refuse one it is still setting up) is no failure: its samples go unheard,
+    /// and it is soon opened again, on the default device, and plays.
+    #[test]
+    fn an_output_refused_at_first_is_tried_again() {
+        let _turn = turn();
+        let Some(default) = super::default_output() else {
+            eprintln!("no sound output here; skipping");
+            return;
+        };
+        let unique_id = string("empire-earth.test.no-such-device");
+        let named = Device { id: default, unique_id };
+        let mut audio = Audio::open_on(44_100, Some(named)).expect("no failure");
+        // SAFETY: made above; a queue would have retained its own reference.
+        unsafe { CFRelease(unique_id) };
+        assert!(audio.output.is_none(), "no such device");
+        eprintln!("refused: {:?}", audio.refused);
+        let second = vec![0i16; 2 * 44_100];
+        assert_eq!(audio.push(&second), second.len(), "taken all the same");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(audio.queued() < second.len(), "and gone in time");
+        let clock = crate::Clock::start().expect("a clock");
+        while audio.output.is_none() && clock.nanoseconds() < 10_000_000_000 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            audio.push(&[]);
+        }
+        assert!(audio.output.is_some(), "never opened: {:?}", audio.refused);
+        eprintln!("it opened {} ms later", clock.nanoseconds() / 1_000_000);
+        let taken = super::locked(&audio.shared).taken;
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let playing = super::locked(&audio.shared).taken - taken;
+        assert!(playing >= 4, "and plays: {playing} buffers in 200 ms");
+    }
+
     /// An output that stops taking samples (paused here by hand, as a device that went away
     /// leaves it) is opened again within a few seconds, and the samples waiting play on.
     #[test]
     fn a_stopped_output_is_opened_again() {
         let _turn = turn();
-        let Ok(mut audio) = Audio::open(44_100) else {
-            eprintln!("no sound output here; skipping");
+        let mut audio = Audio::open(44_100).expect("a rate");
+        if audio.output.is_none() {
+            eprintln!("no sound output here ({:?}); skipping", audio.refused);
             return;
-        };
+        }
         let second = vec![0i16; 2 * 44_100];
         audio.push(&second);
         let queue = audio.output.as_ref().expect("open").queue;
@@ -761,6 +889,50 @@ mod tests {
         (status == 0 && device != 0).then_some((device, unique_id))
     }
 
+    /// An output on `named`, a device just made. Core Audio may refuse it at first (GitHub's Mac
+    /// did once, 2026-12-26, for the second device of the same unique id), so this tries for five
+    /// seconds; a failure says what was refused, how often, and whether the device was alive.
+    fn opened_on(named: Device) -> Audio {
+        let clock = crate::Clock::start().expect("a clock");
+        let mut refusals = 0;
+        loop {
+            let audio = Audio::open_on(44_100, Some(named)).expect("a rate");
+            if audio.output.is_some() {
+                if refusals > 0 {
+                    let waited = clock.nanoseconds() / 1_000_000;
+                    eprintln!("the new device opened after {refusals} refusals, {waited} ms");
+                }
+                return audio;
+            }
+            refusals += 1;
+            assert!(
+                clock.nanoseconds() < 5_000_000_000,
+                "refused {refusals} times: {:?}, alive: {:?}",
+                audio.refused,
+                alive(named.id)
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    /// `kAudioDevicePropertyDeviceIsAlive` of `device`, or Core Audio's error.
+    fn alive(device: u32) -> Result<bool, i32> {
+        let address = super::global(super::DEVICE_IS_ALIVE);
+        let (mut alive, mut size) = (0u32, 4u32);
+        // SAFETY: the property is a `UInt32`, and `alive` has the room `size` says.
+        let status = unsafe {
+            super::AudioObjectGetPropertyData(
+                device,
+                &address,
+                0,
+                std::ptr::null(),
+                &mut size,
+                (&raw mut alive).cast(),
+            )
+        };
+        if status == 0 { Ok(alive != 0) } else { Err(status) }
+    }
+
     /// A real output device taken away while it plays, as a USB or Bluetooth output is
     /// unplugged: its queue takes no buffer again (seen on a mini, 2026-12-21), Core Audio says the
     /// device died, and the output is opened again on the default one at once (201 ms on a mini,
@@ -793,8 +965,8 @@ mod tests {
         };
         let named = Device { id: device, unique_id };
         let listened = |audio: &Audio| audio.output.as_ref().and_then(|o| o.listened);
-        let other = shared.then(|| Audio::open_on(44_100, Some(named)).expect("its own device"));
-        let mut audio = Audio::open_on(44_100, Some(named)).expect("its own device");
+        let other = shared.then(|| opened_on(named));
+        let mut audio = opened_on(named);
         assert_eq!(listened(&audio), Some(device), "listened to");
         assert!(other.as_ref().is_none_or(|o| listened(o) == Some(device)), "and by the other");
         drop(other);
