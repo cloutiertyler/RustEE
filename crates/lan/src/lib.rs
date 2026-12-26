@@ -102,11 +102,20 @@ impl Ports {
     pub fn free() -> Result<Ports, String> {
         let udp = |port: u16| UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port));
         let broadcast = udp(0).and_then(|s| s.local_addr()).map_err(|e| e.to_string())?.port();
-        for _ in 0..64 {
-            let tcp = std::net::TcpListener::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0))
-                .map_err(|e| e.to_string())?;
-            let lobby = tcp.local_addr().map_err(|e| e.to_string())?.port();
-            if lobby != broadcast && udp(lobby).is_ok() {
+        let tcp =
+            |port: u16| std::net::TcpListener::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port));
+        for again in 0..64 {
+            // The two protocols take turns at choosing, as in `host::bind_lobby`.
+            let (lobby, both) = if again % 2 == 0 {
+                let chosen = tcp(0).map_err(|e| e.to_string())?;
+                let lobby = chosen.local_addr().map_err(|e| e.to_string())?.port();
+                (lobby, udp(lobby).is_ok())
+            } else {
+                let chosen = udp(0).map_err(|e| e.to_string())?;
+                let lobby = chosen.local_addr().map_err(|e| e.to_string())?.port();
+                (lobby, tcp(lobby).is_ok())
+            };
+            if lobby != broadcast && both {
                 let ports = Ports { broadcast, lobby };
                 assert!(ports.broadcast != 0 && ports.lobby != 0, "real ports");
                 assert_ne!(ports, Ports::ORIGINAL, "not the original's");

@@ -259,9 +259,28 @@ const MOUSE_DELTA_Y: u32 = 5;
 #[derive(Clone, Copy, Debug)]
 struct Sizing {
     grip: Grip,
+    press: Press,
     area: Area,
     from: Point,
     to: Point,
+}
+
+/// What a grip was found from ([`edges`]): where AppKit says the press was in the window, from its
+/// bottom left, the window's size and its content's height. Kept while the edge is held so that a
+/// window's debug form says why it is.
+#[derive(Clone, Copy, Debug)]
+struct Press {
+    at: Point,
+    size: Point,
+    content: f64,
+}
+
+impl Press {
+    fn grip(self) -> Option<Grip> {
+        assert!(self.content <= self.size.y, "the content is within the frame");
+        assert!(self.at.x.is_finite() && self.at.y.is_finite(), "a place in the window");
+        edges((self.at.x, self.at.y), (self.size.x, self.size.y), self.content)
+    }
 }
 
 #[derive(Debug)]
@@ -545,11 +564,11 @@ impl Window {
         // SAFETY: `quartz` is the event's own Quartz event, alive while `event` is.
         let at = unsafe { CGEventGetLocation(quartz) };
         if kind == LEFT_DOWN {
-            self.sizing = self.edge_at(event).map(|grip| {
+            self.sizing = self.edge_at(event).map(|(grip, press)| {
                 let (x, y, width, height) = self.content_rect();
                 let top = -(y + height);
                 let area = (points(x), points(top), points(x + width), points(top + height));
-                Sizing { grip, area, from: at, to: at }
+                Sizing { grip, press, area, from: at, to: at }
             });
             if self.sizing.is_some() && !self.focused {
                 let nothing = std::ptr::null_mut::<c_void>();
@@ -568,8 +587,8 @@ impl Window {
         true
     }
 
-    /// The edges a press takes hold of, if it is on one of this window's.
-    fn edge_at(&self, event: Id) -> Option<Grip> {
+    /// The edges a press takes hold of, if it is on one of this window's, and what says so.
+    fn edge_at(&self, event: Id) -> Option<(Grip, Press)> {
         assert!(!event.is_null(), "a press");
         let own = send!(event, b"window\0"; Id) == self.window;
         if !own || self.confined || self.closed || self.is_fullscreen() {
@@ -579,7 +598,8 @@ impl Window {
         let frame = send!(self.window, b"frame\0"; Rect);
         let content = self.content_rect();
         assert!(content.3 <= frame.size.y, "the content is within the frame");
-        edges((at.x, at.y), (frame.size.x, frame.size.y), content.3)
+        let press = Press { at, size: frame.size, content: content.3 };
+        press.grip().map(|grip| (grip, press))
     }
 
     /// Puts the edge held where the pointer has come to. The edge is let go when the window has
@@ -590,6 +610,7 @@ impl Window {
             self.sizing = None;
             return;
         }
+        assert_eq!(sizing.press.grip(), Some(sizing.grip), "the edges pressed stay the ones held");
         let moved = (points(sizing.to.x - sizing.from.x), points(sizing.to.y - sizing.from.y));
         let (left, top, right, bottom) = dragged(sizing.area, sizing.grip, moved);
         assert!(right > left && bottom > top, "a window with room");

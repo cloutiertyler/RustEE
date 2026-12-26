@@ -47,14 +47,23 @@ fn send(receiver: *mut c_void, selector: &[u8], argument: *mut c_void) -> *mut c
     unsafe { message(receiver, sel_registerName(selector.as_ptr()), argument) }
 }
 
-/// Puts a left button event (`kind`: 1 down, 2 up, 6 dragged) at `at`, in points from the bottom
-/// left of the window numbered `window`, at the end of this program's own queue: nothing is told
-/// the system, and nobody's mouse moves.
 #[cfg(target_os = "macos")]
-fn post(app: *mut c_void, kind: u64, at: (f64, f64), window: isize) {
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct Point(f64, f64);
+#[link(name = "ApplicationServices", kind = "framework")]
+unsafe extern "C" {
+    fn CGEventGetLocation(event: *mut c_void) -> Point;
+    fn CGEventGetUnflippedLocation(event: *mut c_void) -> Point;
+}
+
+/// `NSPoint` and `CGPoint`.
+#[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+struct Point(f64, f64);
+
+/// A left button event (`kind`: 1 down, 2 up, 6 dragged) at `at`, in points from the bottom left
+/// of the window numbered `window`. Nothing is told the system, and nobody's mouse moves.
+#[cfg(target_os = "macos")]
+fn button_event(kind: u64, at: (f64, f64), window: isize) -> *mut c_void {
     type Make = unsafe extern "C" fn(
         *mut c_void,
         *mut c_void,
@@ -68,20 +77,54 @@ fn post(app: *mut c_void, kind: u64, at: (f64, f64), window: isize) {
         isize,
         f32,
     ) -> *mut c_void;
-    type Post = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void, bool);
     let name = b"mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:\
                  eventNumber:clickCount:pressure:\0";
     let null = std::ptr::null_mut();
-    // SAFETY: each message is sent in its method's own signature, to a class AppKit has and to
-    // the live application.
-    unsafe {
+    // SAFETY: the message is sent in its method's own signature, to a class AppKit has.
+    let event = unsafe {
         let make: Make = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
         let class = objc_getClass(c"NSEvent".as_ptr());
         let selector = sel_registerName(name.as_ptr());
-        let event = make(class, selector, kind, Point(at.0, at.1), 0, 0.0, window, null, 0, 1, 1.0);
-        assert!(!event.is_null(), "an event");
+        make(class, selector, kind, Point(at.0, at.1), 0, 0.0, window, null, 0, 1, 1.0)
+    };
+    assert!(!event.is_null(), "an event");
+    event
+}
+
+/// Puts a [`button_event`] at the end of this program's own queue.
+#[cfg(target_os = "macos")]
+fn post(app: *mut c_void, kind: u64, at: (f64, f64), window: isize) {
+    type Post = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void, bool);
+    let event = button_event(kind, at, window);
+    // SAFETY: the message is sent in its method's own signature, to the live application.
+    unsafe {
         let post: Post = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
         post(app, sel_registerName(c"postEvent:atStart:".as_ptr().cast()), event, false);
+    }
+}
+
+/// What AppKit and Quartz say of a press at `at` that is made and not posted: its place in the
+/// window as made, on the screens (from the top and from the bottom), and in the window again
+/// once its Quartz event was asked for, as the platform asks.
+#[cfg(target_os = "macos")]
+fn readings(at: (f64, f64), window: isize) -> String {
+    type Place = unsafe extern "C" fn(*mut c_void, *mut c_void) -> Point;
+    let event = button_event(1, at, window);
+    // SAFETY: `locationInWindow` takes nothing and returns a point, in registers on this
+    // processor and as `NSPoint` on every other; the Quartz event lives as long as the event.
+    unsafe {
+        let place: Place = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+        let selector = sel_registerName(c"locationInWindow".as_ptr().cast());
+        let made = place(event, selector);
+        let quartz = send(event, b"CGEvent\0", std::ptr::null_mut());
+        if quartz.is_null() {
+            return format!("asked for {at:?}: in the window {made:?}, no Quartz event");
+        }
+        let (down, up) = (CGEventGetLocation(quartz), CGEventGetUnflippedLocation(quartz));
+        let after = place(event, selector);
+        format!(
+            "asked for {at:?}: in the window {made:?}, then {after:?}; on screen {down:?}, {up:?}"
+        )
     }
 }
 
@@ -103,7 +146,15 @@ fn check_edges(app: *mut c_void) {
     post(app, 6, (449.0, 170.0), number);
     window.poll(&mut events);
     let wider = window.placement().expect("a window");
-    assert_eq!(wider, (before.0, before.1, before.2 + 50.0, before.3), "held: {before:?}");
+    // A failure says which it was: `sizing` holds the edges held, the place and sizes they were
+    // found from, the area pressed and the pointer's way; then how a press's place reads here.
+    assert_eq!(
+        wider,
+        (before.0, before.1, before.2 + 50.0, before.3),
+        "held: {before:?}\n{window:?}\n{}\n{:?}",
+        readings((399.0, 150.0), number),
+        window.screens()
+    );
     post(app, 2, (439.0, 150.0), number);
     window.poll(&mut events);
     let wider = window.placement().expect("a window");

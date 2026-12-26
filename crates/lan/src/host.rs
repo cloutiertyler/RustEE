@@ -274,13 +274,24 @@ fn as_lan(query: &mut [u8]) -> bool {
 
 /// Answers broadcasts asking who is hosting, and pings.
 /// The lobby's TCP listener and its UDP ping socket, both on `port`. With 0 (a test's), the
-/// OS chooses the TCP port and the UDP socket takes the same number, tried again with another
-/// if a UDP socket already holds that one.
+/// OS chooses the port for one of them and the other takes the same number, tried again with
+/// another if it cannot. The two take turns at choosing: Windows gives ports out in order and
+/// can keep a hundred in a row from one protocol alone, which that protocol's own choice skips.
 fn bind_lobby(port: u16) -> Result<(TcpListener, UdpSocket), String> {
     let any = Ipv4Addr::UNSPECIFIED;
     let tries = if port == 0 { 64 } else { 1 };
     let mut last = String::new();
-    for _ in 0..tries {
+    for again in 0..tries {
+        if again % 2 == 1 {
+            let pings = bind_udp(port)?;
+            let chosen = pings.local_addr().map_err(|e| e.to_string())?.port();
+            assert!(port == 0 && chosen != 0, "a test's, and a real one");
+            match TcpListener::bind(SocketAddrV4::new(any, chosen)) {
+                Ok(listener) => return Ok((listener, pings)),
+                Err(error) => last = format!("TCP {chosen}: {error}"),
+            }
+            continue;
+        }
         let listener = TcpListener::bind(SocketAddrV4::new(any, port))
             .map_err(|e| format!("TCP {port}: {e}"))?;
         let chosen = listener.local_addr().map_err(|e| e.to_string())?.port();
