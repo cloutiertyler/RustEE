@@ -476,7 +476,7 @@ fn load_file(
     scenario::players::read(players_chunk, &mut |_| {}, &mut resume).map_err(LoadError::Players)?;
     (loaded.resumed, loaded.dropped) = (resumed, dropped);
     // Nothing more draws before the set-up in the original, whose goals come with their units'
-    // records: what the port's orders drew is taken back for a game saved in play.
+    // records: what an order drew is taken back.
     if let Some(state) = random {
         world.resume_random(if world.as_saved { state } else { drawn });
     }
@@ -785,8 +785,9 @@ fn resume_goal(world: &mut World<'_>, saved: &SavedUnit, goal: scenario::players
         return false;
     };
     let Some(found) = world.unit(unit).filter(|u| u.alive) else { return false };
-    // A scripted unit of a game saved in play orders nothing: it goes on from its record
-    // (`crate::restore_state`), as every unit does in the original.
+    // A scripted unit orders nothing, in a scenario or a saved game: it goes on from its record
+    // (`crate::restore_state`), as every unit does in the original (005e191d, 005e6024). An order
+    // is left for a unit with no script **[port]**, which the game's own data has none of.
     // One held off the map takes none either, in any file: its goal and action come back from
     // its record as they are (`crate::restore`, 005e191d). An order would reach it
     // (`World::reached`), and give a passenger a group and an attack entered anew.
@@ -2499,6 +2500,41 @@ mod tests {
         let mut again = fixture.world(1);
         load(&mut again, &out, None, None).unwrap();
         assert_eq!(dead(&again), expected, "written as it was");
+    }
+
+    /// A unit last seen at more hit points than its class has, as the editor leaves one whose class
+    /// lost some since it was placed, is loaded so (`ConvertLoadedRatios` 005e5e7a takes a ratio
+    /// above 1 like any other), in a scenario and in a saved game: it takes itself for hit at its
+    /// first update and not after it. The hit points themselves are the class's.
+    #[test]
+    fn a_unit_last_seen_at_more_than_its_maximum_is_loaded_so() {
+        let id = 1 << 24 | 7;
+        for clock in [None, Some(physics(1234.5))] {
+            let mut fixture = Fixture::new();
+            let maximum = fixture.classes[1].hit_points;
+            let mut units = Vec::new();
+            complex_unit_linked(&mut units, (1, (5, 5), id), [5.5, 5.5], None, (&[], 0, 0));
+            let mut bytes = Vec::new();
+            words(&mut bytes, &[2, 2, 1]);
+            player(&mut bytes, 0, (0, &[]), [0; 7]);
+            player(&mut bytes, 1, (1, &units), [0; 7]);
+            let mut world = fixture.world(1);
+            load(&mut world, &bytes, clock.as_ref(), None).unwrap();
+            let index = world.index_of(id).unwrap();
+            let unit = world.unit_mut(index);
+            (unit.hit_points, unit.seen_hit_points) = (maximum, maximum * 2 - 1);
+            let (mut scratch, mut out) = (std::vec![0; 8192], std::vec![0; 8192]);
+            let saved = save_players(&world, &bytes, &mut scratch, &mut out).unwrap();
+            out.truncate(saved.length as usize);
+            let mut again = fixture.world(1);
+            load(&mut again, &out, clock.as_ref(), None).unwrap();
+            again.convert_loaded_ratios(&out).unwrap();
+            let unit = *again.unit(id).unwrap();
+            assert_eq!((unit.hit_points, unit.seen_hit_points), (maximum, maximum * 2 - 1));
+            again.step();
+            let unit = *again.unit(id).unwrap();
+            assert_eq!(unit.seen_hit_points, unit.hit_points, "seen as it is from its update on");
+        }
     }
 
     /// A unit saved at exactly 0 hit points stands or lies by its record's action, which a load

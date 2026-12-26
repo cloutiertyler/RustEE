@@ -633,7 +633,7 @@ mod tests {
                 Computers::new(&world, 1 << 1, &attributes, roster(), Difficulty::Medium);
             assert_eq!(world.population_cap(1), Some(10), "20 shared by two players");
             let mut computer = computers.computer(&world, 1);
-            let asked = Request { class: 2, count: 20, building: false, spot: (0, 0) };
+            let asked = Request { class: 2, count: 20, building: false, spot: (0, 0), list: 0 };
             super::super::economy::push(&mut computer, asked);
             computers.put(&mut world, computer);
             let computer = run(&computers, &mut world, 30);
@@ -655,7 +655,8 @@ mod tests {
             }
             let mut computer = run(&computers, &mut world, 1);
             assert_eq!(computer.request_count, 0, "the emptied request is erased");
-            computer.requests[0] = Request { class: 2, count: 5, building: false, spot: (0, 0) };
+            computer.requests[0] =
+                Request { class: 2, count: 5, building: false, spot: (0, 0), list: 0 };
             computer.request_count = 1;
             computers.put(&mut world, computer);
             let computer = run(&computers, &mut world, 1);
@@ -670,7 +671,13 @@ mod tests {
             assert_eq!(computer.in_training, 1, "three lost with the center");
             assert_eq!(
                 computer.requests[0],
-                Request { class: 2, count: 3, building: false, spot: (0, world.area_at((20, 16))) }
+                Request {
+                    class: 2,
+                    count: 3,
+                    building: false,
+                    spot: (0, world.area_at((20, 16))),
+                    list: 0
+                }
             );
             assert!(world.queue(world.unit(first).unwrap()).iter().all(|i| *i == Item::Unit(2)));
             runs.push((computer.words(), world.checksum()));
@@ -845,7 +852,7 @@ mod tests {
         world.set_stockpile(1, [0, 0, 10_000, 0, 0, 0, 0]);
         let computers = Computers::new(&world, 1 << 1, &attributes, roster(), Difficulty::Medium);
         let mut computer = computers.computer(&world, 1);
-        let asked = Request { class: 2, count: 1, building: false, spot: (0, 0) };
+        let asked = Request { class: 2, count: 1, building: false, spot: (0, 0), list: 0 };
         super::super::economy::push(&mut computer, asked);
         computers.put(&mut world, computer);
         let computer = run(&computers, &mut world, 1);
@@ -870,7 +877,7 @@ mod tests {
                 Computers::new(&world, 1 << 1, &attributes, roster(), Difficulty::Medium);
             computers.start(&mut world);
             let mut computer = computers.computer(&world, 1);
-            let asked = Request { class: 2, count: 1, building: false, spot: (0, 0) };
+            let asked = Request { class: 2, count: 1, building: false, spot: (0, 0), list: 0 };
             super::super::economy::push(&mut computer, asked);
             computers.put(&mut world, computer);
             run(&computers, &mut world, 1);

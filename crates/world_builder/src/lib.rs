@@ -18,6 +18,7 @@
 //! - `map`: a random map generated from the user's scripts, with the units it places.
 //! - `model_files`: the models' files as the engine holds them once loaded.
 //! - `model_table`: every graphic's models, as the simulation reads them.
+//! - `rule_files`: which of the user's files decide a game.
 //! - `scenario_game`: a scenario or saved game read and its world started or resumed.
 //! - `scripts`: the unit AI scripts and stances.
 //! - `tables`: the rules, the databases' tables a world borrows.
@@ -29,6 +30,7 @@ pub mod files;
 pub mod map;
 pub mod model_files;
 pub mod model_table;
+pub mod rule_files;
 pub mod scenario_game;
 pub mod scripts;
 pub mod tables;

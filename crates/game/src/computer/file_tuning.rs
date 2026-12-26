@@ -9,6 +9,10 @@
 //! its computer players want 11 citizens of a cap of 65, and 26 of 70, where the installed
 //! table's 0.45 gives 29 and 32.
 //!
+//! The building types' desired numbers and caps are the exception: they are read back as the rest
+//! are, but the game plays by the copies the civilization manager took from the table as it was
+//! made, before the load (`Variables::put_slot`).
+//!
 //! The port derives the fields from the attributes where it reads them, so what a file changes
 //! is kept as Set AI Variable's writes are (`computer::variables`): the slots that differ from
 //! the table, per player.
@@ -102,8 +106,9 @@ impl World<'_> {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
     use super::*;
-    use crate::computer::variables::Direct;
+    use crate::computer::variables::{Direct, Values, Variables};
     use crate::computer::{Difficulty, tests::attributes};
     use scenario::persist::Field;
 
@@ -156,7 +161,15 @@ mod tests {
         world.ai_variables.apply(1, (&mut own, &table), &mut level, &mut direct);
         assert_eq!(own[3].third.to_bits(), share, "the citizens' share");
         assert_eq!((own[4].first, own[12].first), (7, 25), "minutes, and hundredths");
-        assert_eq!(own[36].third.to_bits(), 9.0f32.to_bits(), "a count");
+        // A building's cap goes back to the file, and the table's is played by, until an effect
+        // sets both.
+        assert_eq!(own[36], table[36], "the table's");
+        world.ai_variables.apply_record(1, &mut own);
+        assert_eq!((own[36].first, own[36].third.to_bits()), (table[36].first, 9.0f32.to_bits()));
+        let values = Values { first: 3, second: 0, float: 4.0 };
+        assert!(world.ai_variables.set(1, 36, values, (1, 0)), "the case writes it");
+        world.ai_variables.apply(1, (&mut own, &table), &mut level, &mut direct);
+        assert_eq!((own[36].first, own[36].third.to_bits()), (3, 4.0f32.to_bits()), "the effect's");
         assert_eq!(direct.later_bounds, Some((11, 12)), "the later attacks'");
         assert_eq!((own[19].first, own[19].second), (table[19].first, table[19].second));
         let kept = |at: u16| i32::from_ne_bytes(from_table(&table, at).to_ne_bytes());
@@ -174,5 +187,30 @@ mod tests {
         let tuned = world.tune(1, &record(&table, &changes), &table);
         assert_eq!(tuned, Tuned { changed: 2, lost: 2 });
         assert!(!world.ai_variables.lists(1), "nothing set");
+    }
+
+    /// A building's numbers from a file come back from a saved game as what they are, the
+    /// record's alone; the same mark on another attribute is refused.
+    #[test]
+    fn a_file_s_building_numbers_are_saved_as_the_record_s() {
+        let table = attributes();
+        let mut fixture = crate::world::tests::Fixture::new();
+        let mut world = fixture.world(1);
+        let tuned = world.tune(1, &record(&table, &[(0xe64, 12)]), &table);
+        assert_eq!(tuned, Tuned { changed: 1, lost: 0 });
+        let mut words = std::vec::Vec::new();
+        world.ai_variables.visit(&mut |word| words.push(word));
+        let read = |words: &[u32]| {
+            let mut left = words.iter().copied();
+            Variables::read(&mut || left.next())
+        };
+        assert_eq!(read(&words), Some(world.ai_variables), "as it was");
+        let mut own = table;
+        world.ai_variables.apply_record(1, &mut own);
+        assert_eq!((own[41].first, own[41].third), (12, table[41].third), "the Farm's");
+        // Player 1's first override: the world's two words, the player's two, then the key.
+        assert_eq!(words[4] & 0xff, 41, "the Farm's key");
+        words[4] = words[4] & !0xff | 43;
+        assert_eq!(read(&words), None, "no building's");
     }
 }

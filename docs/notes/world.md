@@ -968,7 +968,10 @@ the class's `CreateUnitAtTile`, slot 12): an Airport levels its strip again and 
 pieces for the new owner (0061f0de), foundations when the old one was waiting (slot 22's
 answer **[likely]**). `CopyFrom` (005e979b) copies no `+0x1cc` or `+0x1d0`. Then the old airport
 is killed with `(0, 0, 1)`: Dead at once, and `EEComplexUnit::Kill` (005ed43f) kills the unit at
-`+0x1d0` with `(0, 0, 0)`, down the chain, so the old pieces go with no body. Being factory
+`+0x1d0` with `(0, 0, 0)`, down the chain, so the old pieces go with no body. Each
+leaves the old owner's towns at its own kill (00559eca), so the airport first and then the pieces
+in order, after the new owner's towns have gained all four (00554f11): a town of the four alone
+lays two new points as it goes **[sure: probed in NeoEE's own code]**. Being factory
 units, the replacement and its pieces take the new owner's next serials in that order and each
 draws its bob phase (`notes/units.md` 5.1.1). A priest's conversion makes the new unit in the
 port too (`World::convert`, now as the factory does); a trigger's gives the unit to its new owner

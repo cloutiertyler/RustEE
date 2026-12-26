@@ -373,16 +373,17 @@ impl Computers<'_> {
         class: u16,
         (force, front): (bool, bool),
     ) -> bool {
-        if class_epoch(world, class).is_none() {
-            return false;
-        }
-        let repeated = Self::building_queued(computer, class)
+        let Some(queue) = class_epoch(world, class) else { return false };
+        // Only the type's own queue is searched (0046802d): one a file left in another does not
+        // count.
+        let waits = |r: &Request| r.building && r.class == class && r.queue(world) == Some(queue);
+        let repeated = computer.requests[..usize::from(computer.request_count)].iter().any(waits)
             || (class != FARM && Self::unfinished(world, computer.player, class));
         let count = usize::from(computer.request_count);
         if !force && repeated {
             return false;
         }
-        let request = Request { class, count: 1, building: true, spot: (0, 0) };
+        let request = Request { class, count: 1, building: true, spot: (0, 0), list: 0 };
         let at = if front { 0 } else { count };
         computer.file(at, request);
         super::demand::add_class(computer, world, class, 1);
@@ -420,7 +421,7 @@ impl Computers<'_> {
         if class_epoch(world, class).is_none() {
             return false;
         }
-        let request = Request { class, count: 1, building: true, spot };
+        let request = Request { class, count: 1, building: true, spot, list: 0 };
         computer.file(count, request);
         super::demand::add_class(computer, world, class, 1);
         assert!(usize::from(computer.request_count) <= REQUESTS_MAX, "a bounded list");
@@ -509,7 +510,7 @@ impl Computers<'_> {
         if asked {
             super::economy::push(
                 computer,
-                Request { class, count: u16::from(count), building: false, spot: (0, 0) },
+                Request { class, count: u16::from(count), building: false, spot: (0, 0), list: 0 },
             );
         }
         assert!(usize::from(computer.request_count) <= REQUESTS_MAX, "a bounded list");
@@ -610,7 +611,7 @@ impl Computers<'_> {
             let site_unit = *world.unit(site).expect("a standing site");
             let tile = super::centers::object_tile(world, &site_unit);
             let spot = (u16::try_from(tile.0).unwrap_or(0), u16::try_from(tile.1).unwrap_or(0));
-            file_first(computer, Request { class, count: 1, building: true, spot });
+            file_first(computer, Request { class, count: 1, building: true, spot, list: 0 });
             let site_index = world.index_of(site).expect("a standing site");
             // One its builders left at exactly 0 (`Unit::spent`) is as dead to the kill, though it
             // stands on, paid back.
@@ -658,7 +659,7 @@ impl Computers<'_> {
             let count = usize::from(computer.request_count);
             let front = (0..count).find(|at| {
                 let r = computer.requests[*at];
-                r.building && class_epoch(world, r.class) == Some(current)
+                r.building && r.queue(world) == Some(current)
             });
             let Some(at) = front else { continue };
             let request = computer.requests[at];
@@ -794,7 +795,10 @@ impl Computers<'_> {
                 // without one (`FUN_00468ba7`). The original then makes the goal all the same,
                 // with no site, and crashes reading it (0060bb19; `notes/original_bugs.md` 8,
                 // seen in NeoEE, game 1120, tick 21,151) **[port: the citizen is left idle]**.
-                file_first(computer, Request { class, count: 1, building: true, spot: (0, 0) });
+                file_first(
+                    computer,
+                    Request { class, count: 1, building: true, spot: (0, 0), list: 0 },
+                );
                 let index = world.index_of(builder).expect("a living citizen is listed");
                 world.clear_goals(index);
                 world.enter(index, crate::behavior::action::IDLE);
@@ -1258,7 +1262,8 @@ impl Computers<'_> {
         let epoch = world.player(player).map_or(0, |p| p.epoch);
         let later = |class: u16| class_epoch(world, class).is_some_and(|e| e > epoch);
         let requests = &computer.requests[..usize::from(computer.request_count)];
-        let buildings = requests.iter().any(|r| r.building && later(r.class));
+        let buildings =
+            requests.iter().any(|r| r.building && r.queue(world).is_some_and(|e| e > epoch));
         let research = &world.research[usize::from(player)];
         let researching = research.queue[..usize::from(research.queued)].iter().any(|p| {
             super::research::queue_of(&world.rules.techs[usize::from(*p)])
@@ -1327,6 +1332,10 @@ impl Computers<'_> {
     /// `+0x18`, [`Tech::end_epoch`]) is erased. The unit manager also takes the erased count
     /// off its personnel requests' empty slots of the class (`FUN_004825c6`,
     /// `personnel::remove_empty_slots`).
+    ///
+    /// A building entry no tech makes, as the old walls of the campaigns' files, stays **[port]**:
+    /// the original reads `+0x18` of the node it has not (`GetTechTreeNode` 004019a1 gives none),
+    /// which would stop the game.
     fn drop_obsolete_requests(computer: &mut Computer, world: &mut World<'_>, next: u8) {
         let before = computer.request_count;
         let mut at = 0usize;
@@ -1334,8 +1343,9 @@ impl Computers<'_> {
             if at >= usize::from(computer.request_count) {
                 break;
             }
-            let Request { class, count, building, .. } = computer.requests[at];
-            let early = class_epoch(world, class).is_some_and(|q| q < next);
+            let request = computer.requests[at];
+            let Request { class, count, building, .. } = request;
+            let early = request.queue(world).is_some_and(|q| q < next);
             let ended = tech_of(world, class).is_some_and(|t| t.end_epoch < next);
             if early && ended {
                 remove(computer, at);
@@ -1806,6 +1816,32 @@ mod tests {
         assert_eq!((computer.requests[0].class, computer.requests[0].building), (1, false));
     }
 
+    /// An entry a file left in another epoch's queue goes by that queue: it does not keep its type
+    /// from being filed in its own (0046802d), and leaves with the queues below the next epoch
+    /// (00468386). One of a type nothing makes stays.
+    #[test]
+    fn a_file_s_entry_counts_in_the_queue_it_stands_in() {
+        let attributes = attributes();
+        let mut fixture = barracks_fixture(true);
+        fixture.techs.iter_mut().filter(|t| t.id == 1034).for_each(|t| t.end_epoch = 1);
+        fixture.classes.resize(43, crate::classes::Class::default());
+        let mut world = fixture.world(3);
+        world.spawn(1, 4, 24.5, 24.5, None).unwrap();
+        let computers = Computers::new(&world, 1 << 1, &attributes, ROSTER, Difficulty::Medium);
+        let mut computer = computers.computer(&world, 1);
+        let own = super::class_epoch(&world, 34).expect("the Barracks'");
+        let later = Request { class: 34, count: 1, building: true, spot: (0, 0), list: own + 4 };
+        let wall = Request { class: 42, list: 1, ..later };
+        (computer.requests[0], computer.requests[1], computer.request_count) = (later, wall, 2);
+        assert!(Computers::queue_building(&mut computer, &world, 34, (false, false)), "filed");
+        assert!(!Computers::queue_building(&mut computer, &world, 34, (false, false)), "once");
+        Computers::drop_obsolete_requests(&mut computer, &mut world, own + 2);
+        assert_eq!(computer.requests[..2], [later, wall], "the Barracks of its own queue gone");
+        assert_eq!(computer.request_count, 2);
+        Computers::drop_obsolete_requests(&mut computer, &mut world, own + 4);
+        assert_eq!((computer.requests[0], computer.request_count), (wall, 1), "and the other");
+    }
+
     /// A citizen waiting for its Barracks site (two tiles from (20, 20)) to clear while a tree
     /// stands on the site's last tile, (21, 21): the recovery (`RecoverFailedBuilds` 00465c9f)
     /// files the Barracks at the front with the site's tile, kills the site, gives its 5 wood
@@ -1935,7 +1971,7 @@ mod tests {
         let computers = Computers::new(&world, 1 << 1, &attributes, ROSTER, Difficulty::Medium);
         computers.start(&mut world);
         let mut computer = computers.computer(&world, 1);
-        let waiting = Request { class: 34, count: 1, building: true, spot: (30, 30) };
+        let waiting = Request { class: 34, count: 1, building: true, spot: (30, 30), list: 0 };
         (computer.requests[0], computer.request_count) = (waiting, 1);
         world.computer_state.players[1] = Some(computer);
         (world.computer_state.cursor, world.thinking) = (1, true);
@@ -1947,6 +1983,36 @@ mod tests {
         let tile = world.unit(piece).unwrap().tile();
         let lost = (u16::try_from(tile.0).unwrap(), u16::try_from(tile.1).unwrap());
         assert_eq!(spots, [(20, 20), (30, 30), lost], "first, the waiting one, and last");
+    }
+
+    /// An entry of a type nothing makes takes its queue's turn and goes to the back (`Update`
+    /// 00468540, 00555710 no for no class), and what waits behind it is placed at a later update.
+    #[test]
+    fn a_type_nothing_makes_takes_its_queue_s_turn() {
+        let attributes = attributes();
+        let mut fixture = barracks_fixture(true);
+        fixture.classes.resize(43, crate::classes::Class::default());
+        let mut world = fixture.world(3);
+        world.spawn(1, 4, 24.5, 24.5, None).unwrap();
+        world.spawn(1, 2, 19.5, 19.5, None).unwrap();
+        world.set_stockpile(1, [0, 0, 100, 100, 100, 100, 100]);
+        let computers = Computers::new(&world, 1 << 1, &attributes, ROSTER, Difficulty::Medium);
+        computers.start(&mut world);
+        let mut computer = computers.computer(&world, 1);
+        let queue = super::class_epoch(&world, 34).expect("the Barracks'");
+        let wall = Request { class: 42, count: 1, building: true, spot: (20, 20), list: queue + 1 };
+        let barracks = Request { class: 34, list: 0, ..wall };
+        (computer.requests[0], computer.requests[1], computer.request_count) = (wall, barracks, 2);
+        let waiting = |computer: &Computer| -> Vec<u16> {
+            computer.requests[..usize::from(computer.request_count)]
+                .iter()
+                .map(|r| r.class)
+                .collect()
+        };
+        computers.build(&mut computer, &mut world);
+        assert_eq!(waiting(&computer), [34, 42], "the wall's turn, and to the back");
+        computers.build(&mut computer, &mut world);
+        assert_eq!(waiting(&computer), [42], "the Barracks placed");
     }
 
     /// A Farm filed with a tile where none stands any more (`PlaceBuilding` 0046580a): the entry
@@ -1965,7 +2031,7 @@ mod tests {
         let computers = Computers::new(&world, 1 << 1, &attributes, ROSTER, Difficulty::Medium);
         computers.start(&mut world); // the unit manager's records
         let mut computer = computers.computer(&world, 1);
-        let request = Request { class: 42, count: 1, building: true, spot: (20, 20) };
+        let request = Request { class: 42, count: 1, building: true, spot: (20, 20), list: 0 };
         assert!(computers.place(&mut computer, &mut world, request), "done with");
         assert_eq!(computer.request_count, 1, "filed again");
         assert_eq!((computer.requests[0].class, computer.requests[0].spot), (42, (0, 0)));
@@ -1994,7 +2060,7 @@ mod tests {
             let mut computer = computers.computer(world, 1);
             let (x, y) = world.anchor(world.unit(farm).unwrap());
             let spot = (u16::try_from(x).unwrap(), u16::try_from(y).unwrap());
-            let request = Request { class: 42, count: 1, building: true, spot };
+            let request = Request { class: 42, count: 1, building: true, spot, list: 0 };
             assert!(computers.place(&mut computer, world, request), "done with");
             assert_eq!(computer.request_count, 0, "nothing filed again");
             let goal = world.unit(citizen).unwrap().order_goal().target;
@@ -2031,7 +2097,7 @@ mod tests {
                     (farm.alive, farm.hit_points) = (false, 0);
                 }
                 assert_eq!(super::farm_on(world, spot), Some(farm), "listed on its tile");
-                let request = Request { class: 42, count: 1, building: true, spot };
+                let request = Request { class: 42, count: 1, building: true, spot, list: 0 };
                 assert!(computers.place(&mut computer, world, request), "done with");
                 assert_eq!(computer.request_count, 0, "nothing filed again");
                 if !dead {
@@ -2449,7 +2515,8 @@ mod tests {
         let computers = Computers::new(&world, 1 << 1, &attributes, ROSTER, Difficulty::Medium);
         computers.start(&mut world);
         let mut computer = computers.computer(&world, 1);
-        let house = Request { class: super::HOUSE, count: 1, building: true, spot: (0, 0) };
+        let house =
+            Request { class: super::HOUSE, count: 1, building: true, spot: (0, 0), list: 0 };
         world.added.ticking = true;
         world.spawn(1, 2, 20.5, 20.5, None).unwrap();
         assert!(!computers.place(&mut computer, &mut world, house), "nobody free: it waits");

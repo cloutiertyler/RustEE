@@ -1,52 +1,69 @@
-//! The two numbers people compare before a LAN game (`notes/neoee_host.md`): the build's,
-//! made
+//! The two numbers people compare before a LAN game (`notes/neoee_host.md` 15): the build's, made
 //! as the program was compiled (`crate::fingerprint`, `build.rs`), and the rule files', read
 //! once on a thread of its own, since the models alone are 80 MB. Both are shown on this
-//! screen alone and never sent.
+//! screen alone and never sent. The same reading finds the files that are no copy RustEE knows
+//! (`crate::known_files`), which the LAN room tells the person.
 
 use crate::fingerprint::{Fingerprint, files};
-use std::path::Path;
+use crate::known_files::{self, File};
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use world_builder::rule_files::Kind;
 
 /// The build's number.
 pub const BUILD: &str = env!("EE_BUILD");
 
-/// The user's files a world is made and played by, by folder and extension: the databases, the
-/// civilizations, the unit AI scripts, the models (places on them are where shots leave and
-/// units stand) and the random map scripts.
-const RULES: [(&str, &str); 5] = [
-    ("game/data/db", "dat"),
-    ("game/data/civilizations", "civ"),
-    ("game/data/unit ai scripts", "tai"),
-    ("game/data/models", "cem"),
-    (world_builder::map::SCRIPTS, "rmv"),
-];
+/// What the reading found, once done.
+#[derive(Debug, PartialEq, Eq)]
+struct Read {
+    /// The rule files' number.
+    number: String,
+    /// What the person is told about them, if anything.
+    warning: Option<String>,
+}
 
-/// The rule files' number once read.
-static DATA: OnceLock<String> = OnceLock::new();
+static READ: OnceLock<Read> = OnceLock::new();
 /// Whether the reading has started.
 static STARTED: OnceLock<()> = OnceLock::new();
 
-/// The number of the rule files under `here`: each file's name in small letters (Windows keeps
-/// no difference) and its bytes. "none" without any.
-fn data_of(here: &Path) -> String {
-    let mut fingerprint = Fingerprint::NEW;
-    let mut count = 0u32;
-    for (folder, extension) in RULES {
+/// The files under `here` that decide a game (`world_builder::rule_files`): each one's kind, name
+/// in small letters (Windows keeps no difference) and place, by kind and name.
+pub fn files_of(here: &Path) -> Vec<(Kind, String, PathBuf)> {
+    let mut all = Vec::new();
+    for kind in Kind::ALL {
+        let (folder, extension) = kind.place();
         let found = files(&here.join(folder), extension);
         let mut found: Vec<_> = found.into_iter().map(|(n, p)| (n.to_lowercase(), p)).collect();
+        found.retain(|(name, _)| kind.decides(name));
         found.sort();
-        for (name, path) in found {
-            let name = format!("{extension}/{name}");
-            // A file that does not read counts as an empty one: another number than its own.
-            fingerprint.file(&name, std::fs::read(path).unwrap_or_default());
-            count += 1;
-        }
+        all.extend(found.into_iter().map(|(name, path)| (kind, name, path)));
     }
-    let text = if count == 0 { "none".to_owned() } else { fingerprint.text() };
-    assert!(!text.is_empty(), "something to say");
-    assert!(count == 0 || text.len() == 9, "two fours");
-    text
+    assert!(all.iter().all(|f| !f.1.is_empty()), "named");
+    assert!(all.is_sorted_by_key(|f| f.0), "a kind at a time");
+    all
+}
+
+/// Reads the rule files under `here`, each once: the number of them all, from each one's kind,
+/// name and bytes, "none" without any, and what the person is told of them.
+fn read(here: &Path) -> Read {
+    let mut fingerprint = Fingerprint::NEW;
+    let mut found = Vec::new();
+    for (kind, name, path) in files_of(here) {
+        // A file that does not read counts as an empty one: another number than its own.
+        let file = File::new(kind, &name, &std::fs::read(path).unwrap_or_default());
+        assert_eq!(file.kind, kind, "counted as what it is");
+        fingerprint.file(kind.place().1, file.bytes.to_le_bytes());
+        found.push(file);
+    }
+    // Without any the menus have said what is missing (`crate::game_folder`).
+    let (number, warning) = if found.is_empty() {
+        ("none".to_owned(), None)
+    } else {
+        (fingerprint.text(), known_files::warning(&known_files::differing(&found)))
+    };
+    assert!(!number.is_empty(), "something to say");
+    assert!(found.is_empty() || number.len() == 9, "two fours");
+    Read { number, warning }
 }
 
 /// Starts reading the rule files under `here` on a thread, once a process, and prints both
@@ -56,12 +73,12 @@ pub fn start(here: &Path) {
         return;
     }
     let here = here.to_path_buf();
-    let read = move || {
-        let data = data_of(&here);
-        eprintln!("Build {BUILD}, data {data}");
-        let _ = DATA.set(data);
+    let reading = move || {
+        let found = read(&here);
+        eprintln!("Build {BUILD}, data {}", found.number);
+        let _ = READ.set(found);
     };
-    let spawned = std::thread::Builder::new().name("fingerprint".to_owned()).spawn(read);
+    let spawned = std::thread::Builder::new().name("fingerprint".to_owned()).spawn(reading);
     if let Err(e) = spawned {
         eprintln!("Build {BUILD}; the data files' number was not read: {e}");
     }
@@ -71,11 +88,20 @@ pub fn start(here: &Path) {
 
 /// What the LAN screen shows: "Build 3F2A-91C0, data 77B1-04DE", the second as it is read.
 pub fn line() -> String {
-    let data = DATA.get().map_or("being read", String::as_str);
+    let data = READ.get().map_or("being read", |found| found.number.as_str());
     let line = format!("Build {BUILD}, data {data}");
     assert!(line.contains(BUILD), "the build's number");
     assert!(line.len() < 64, "short enough to read aloud");
     line
+}
+
+/// What the person is told of their own files as they host or join a LAN game: none when every
+/// one is a copy RustEE knows that plays as NeoEE's, or while they are still being read.
+pub fn warning() -> Option<&'static str> {
+    let warning = READ.get().and_then(|found| found.warning.as_deref());
+    assert!(warning.is_none_or(|text| !text.is_empty()), "words");
+    assert!(warning.is_none_or(|text| !text.contains('\n')), "a line of chat");
+    warning
 }
 
 #[cfg(test)]
@@ -134,23 +160,29 @@ mod tests {
     #[test]
     fn the_data_number_follows_the_rule_files() {
         let root = folder("data");
-        assert_eq!(super::data_of(&root), "none");
+        let data_of = |root: &Path| super::read(root).number;
+        assert_eq!(super::read(&root), super::Read { number: "none".to_owned(), warning: None });
         let db = root.join("game/data/db");
         std::fs::create_dir_all(&db).unwrap();
-        std::fs::write(db.join("dbA.dat"), "one").unwrap();
-        let first = super::data_of(&root);
-        std::fs::write(db.join("notes.log"), "not a rule").unwrap();
-        assert_eq!(super::data_of(&root), first);
-        std::fs::remove_file(db.join("dbA.dat")).unwrap();
-        std::fs::write(db.join("DBA.DAT"), "one").unwrap();
-        assert_eq!(super::data_of(&root), first, "a name in other letters");
-        std::fs::write(db.join("DBA.DAT"), "two").unwrap();
-        assert_ne!(super::data_of(&root), first, "other bytes");
+        std::fs::write(db.join("dbWorld.dat"), "one").unwrap();
+        let first = data_of(&root);
+        for beside in ["notes.log", "copy of dbworld.dat", "dbuicontrols.dat"] {
+            std::fs::write(db.join(beside), "not a rule").unwrap();
+        }
+        assert_eq!(data_of(&root), first, "files no game is made from");
+        let warning = super::read(&root).warning.expect("no copy known");
+        assert!(warning.contains("unit stats"), "{warning}");
+        std::fs::remove_file(db.join("dbWorld.dat")).unwrap();
+        std::fs::write(db.join("DBWORLD.DAT"), "one").unwrap();
+        assert_eq!(data_of(&root), first, "a name in other letters");
+        std::fs::write(db.join("DBWORLD.DAT"), "two").unwrap();
+        assert_ne!(data_of(&root), first, "other bytes");
         let _ = std::fs::remove_dir_all(&root);
         let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let begun = std::time::Instant::now();
-        let data = super::data_of(&here);
-        eprintln!("Build {}, data {data} in {:?}", super::BUILD, begun.elapsed());
+        let found = super::read(&here);
+        eprintln!("Build {}, data {} in {:?}", super::BUILD, found.number, begun.elapsed());
+        assert!(found.number == "none" || found.warning.is_none(), "{:?}", found.warning);
         assert_ne!(Fingerprint::NEW.text(), first);
     }
 }

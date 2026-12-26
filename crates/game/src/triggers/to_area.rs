@@ -207,11 +207,13 @@ impl Triggers<'_> {
 /// unless it is frozen (`+0x33b`): an airplane landing or bombing goes on with it. Any other has
 /// its player's slot 19 called on it (vtable `+0x4c`, 005b3580: `World::hold_for_computer`), so a
 /// computer player's fighter leaves the personnel and the attack groups before it is ordered; and
-/// it is unfrozen and back on its class's deletable byte. Returns whether it was taken.
+/// it is unfrozen and back on its class's deletable byte. A simple object (no `+0x30`: a mine, a
+/// tree, a lamp) is none of the movers (005b1f5b and 005b32cb both ask for it first). Returns
+/// whether it was taken.
 pub(super) fn take_over(world: &mut World<'_>, index: u32) -> bool {
     let unit = world.units()[crate::map::index(index)];
     assert!(unit.alive, "a living unit");
-    if unit.deaf && !unit.frozen {
+    if !world.made_complex(unit.class) || unit.deaf && !unit.frozen {
         return false;
     }
     world.hold_for_computer(unit.id);
@@ -509,7 +511,7 @@ pub(super) fn patrol(world: &mut World<'_>, owner: u8, group: &[u32], goal: (u16
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     extern crate std;
     use super::{LEVEL, come_back};
     use crate::world::World;
@@ -517,7 +519,7 @@ mod tests {
 
     /// A fixture on a slope that rises 0.25 a tile one way and 0.5 the other, its fighters
     /// (class 1) of `unit_class` and leaning both ways.
-    fn on_a_slope(unit_class: i32) -> Fixture {
+    pub(in crate::triggers) fn on_a_slope(unit_class: i32) -> Fixture {
         let mut fixture = Fixture::new();
         #[allow(clippy::cast_precision_loss, reason = "a small map")]
         fixture.shape(|x, y| (x + 2 * y) as f32 * 0.25);
@@ -527,14 +529,31 @@ mod tests {
 
     /// Runs the effect with the negative area on `ids`, in that order, as one object's units.
     fn put_back_together(world: &mut World<'_>, ids: [u32; 2]) {
+        let effect = crate::triggers::Effect {
+            category: 1,
+            kind: 6,
+            object: 1,
+            to_area: 1,
+            ..Default::default()
+        };
+        with_members(ids, |triggers| triggers.object_to_area(&effect, world));
+        assert!(ids.iter().all(|id| !world.unit(*id).unwrap().held), "both back");
+    }
+
+    /// Runs `run` on triggers whose object 1 is the units `ids`, in that order, and whose area 1
+    /// is the negative one.
+    pub(in crate::triggers) fn with_members<const COUNT: usize>(
+        ids: [u32; COUNT],
+        run: impl FnOnce(&mut crate::triggers::Triggers<'_>),
+    ) {
         use crate::triggers::*;
         let mut members = ids;
+        let count = u32::try_from(COUNT).unwrap();
         let object =
-            Object { frozen: true, members: Span { first: 0, count: 2 }, ..Object::default() };
+            Object { frozen: true, members: Span { first: 0, count }, ..Object::default() };
         let mut objects = [Object { frozen: true, ..Object::default() }, object];
         let mut areas = [Area::default(), Area { anchor_x: -1, anchor_y: -1, ..Area::default() }];
         let (mut scratch, mut nearby, mut deeper) = ([0; 8], [0; 8], [0; 8]);
-        let effect = Effect { category: 1, kind: 6, object: 1, to_area: 1, ..Effect::default() };
         let mut triggers = Triggers {
             storage: Storage {
                 triggers: &mut [],
@@ -556,7 +575,7 @@ mod tests {
                 dialogs: &mut [],
             },
             triggers: 0,
-            members_used: 2,
+            members_used: count,
             town_tiles_used: 0,
             names: 0,
             extras: 0,
@@ -571,8 +590,8 @@ mod tests {
             report: Report::default(),
             dialogs: dialogs::Dialogs::default(),
         };
-        triggers.object_to_area(&effect, world);
-        assert!(ids.iter().all(|id| !world.unit(*id).unwrap().held), "both back");
+        run(&mut triggers);
+        assert_eq!(triggers.members_used, count, "the same units");
     }
 
     /// What unit `id`, lying at yaw 2 on the slope, comes back with at `point`: checks its

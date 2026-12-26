@@ -2754,6 +2754,13 @@ fn lost_in_the_save(world: &World<'_>, file: &[u8], again: &World<'_>) -> Vec<St
         if world.path_goal(unit.id).is_some() && kept.contains_key("blocked_ms") {
             kept.insert("blocked_ms".into(), "blocked_ms: 0.0,".into());
         }
+        // One taken off the map in the save's own tick has asked to leave the active list at the
+        // next tick's start (`FUN_00530913`). The load never lists a unit off the map, so the
+        // loaded one has nothing to ask for: both are off the list from that start on.
+        let unlisted = fields_of(back)["activation"] == "activation: 0,";
+        if unit.held && back.held && unlisted {
+            kept.insert("leaving".into(), "leaving: false,".into());
+        }
         for (field, value) in &kept {
             if held[field] != *value && !cut_short(field, value, &held[field]) {
                 let queued = (world.goals_queued(unit), again.goals_queued(back));

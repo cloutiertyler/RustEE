@@ -248,7 +248,6 @@ fn join_listed(
     let Some(host) = world.unit(id).filter(|host| world.resumes(host)) else { return Ok(()) };
     let Some(garrison) = waits_at(host) else { return Ok(()) };
     assert!(host.alive, "a living container");
-    assert!(world.tick() > 0, "a game in play");
     for passenger in listed(id, garrison, saved).iter().flat_map(|list| list.iter()) {
         if world.unit(passenger).is_some_and(|unit| unit.awaited_by.full_for(id)) {
             return Err(scenario::Error::Malformed);

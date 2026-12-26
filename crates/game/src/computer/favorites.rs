@@ -42,8 +42,9 @@ fn accepted(class: &Class) -> [bool; 3] {
         && class.maximum_velocity > 0.0
         && !crate::cloak::UNDETECTING_UNIT_CLASSES.contains(&class.unit_class);
     let land = moves && !afloat && (!flies || hovers) && !building && !never_land(class.unit_class);
-    let sea = moves && afloat && class.hit_points > 0;
-    let air = moves && flies && !building && class.hit_points > 0;
+    // The attack is asked for (`class+0x510`), not the hit points.
+    let sea = moves && afloat && class.attack > 0.0;
+    let air = moves && flies && !building && class.attack > 0.0;
     assert!(!(land && sea), "on land or on water");
     assert!(!(sea && air), "afloat or in the air");
     [land, sea, air]
@@ -109,12 +110,17 @@ mod tests {
         (fixture.classes[3].unit_class, fixture.classes[3].maximum_velocity) = (2, 0.0);
         let water = (1..32).find(|c| crate::collision::on_water(*c)).expect("a ship class");
         fixture.classes[2].unit_class = water;
-        fixture.classes[2].hit_points = 10;
+        (fixture.classes[2].hit_points, fixture.classes[2].attack) = (10, 1.0);
+        // A sheet of ice: afloat, moving and with hit points, but no attack (the shipped
+        // class 706, which a campaign trigger names).
+        fixture.classes[4] = crate::classes::Class { attack: 0.0, ..fixture.classes[2] };
         let mut world = fixture.world(1);
         world.name_favorites(1, [2, 1, 1]);
         assert_eq!(world.favorites(1), [None; 3], "none of its type");
         world.name_favorites(1, [1, 2, 0]);
         assert_eq!(world.favorites(1), [Some(1), Some(2), None], "a soldier and a ship");
+        world.name_favorites(1, [0, 4, 4]);
+        assert_eq!(world.favorites(1), [Some(1), Some(2), None], "ice attacks nobody");
         world.name_favorites(1, [3, 0, 3]);
         assert_eq!(world.favorites(1), [Some(1), Some(2), None], "a building moves nothing");
         world.name_favorites(1, [9000, 9000, 9000]);

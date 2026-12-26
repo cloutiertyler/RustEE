@@ -300,6 +300,13 @@ impl Triggers<'_> {
                 };
                 last = corner;
                 let Some(position) = make(world, owner, class, corner) else { continue };
+                launch(world, position, corner);
+                // One whose class keeps mana starts with all of it (005acd49 writes `+0x2d0` from
+                // stats `+0x148`), where one trained starts with none.
+                let mana = world.kind(owner, class).mana_maximum;
+                if mana > 0 {
+                    world.units[crate::map::index(position)].mana = mana;
+                }
                 // Its player and then the world take it in now (005acd49 calls the player's slot 1
                 // with 0 and 1, then 0053b8ac), not at the tick's end, so the trigger's next
                 // effect finds it: a transport made and sent off by one trigger.
@@ -731,7 +738,7 @@ fn present(world: &World<'_>, class: u16) -> bool {
 /// slot 12 (`CreateUnitAtTile` 0061ed60) takes the point truncated (`_ftol` at 005ad07b) and
 /// adds half a tile to each, but for the ships' and the submarines' own slot 12. With no corner
 /// (the unset point) the unit is made off the map, the half tile not added. The unit's slot, or
-/// `None` when it cannot be made. Fliers' facing is not set **[gap]**.
+/// `None` when it cannot be made. A flier's turn is its caller's (`launch`).
 pub(super) fn make(
     world: &mut World<'_>,
     owner: u8,
@@ -774,6 +781,37 @@ pub(super) fn make(
     assert!(position.is_some(), "a unit just made is in the world");
     assert!((0.0..=8.0).contains(&half), "inside its footprint");
     position
+}
+
+/// What `CreateObjectUnits` (005acd49, 005ad0a5 to 005ad16c) does to the unit it made at `position`
+/// when its class flies (`class+0x5d4` bit 0, the air animals too): its flight time is its owner's
+/// for the class (`+0x28c` from stats `+0x130`), where a bird made any other way has none, and its
+/// transformation is turned level (`SetOrientationYPR(yaw, 0, 0)`, then
+/// `CommitTransformation_005f043b`, which on the tile it already has does no more than copy it) to
+/// a yaw reckoned from `corner`, the point `PickTargetPoint_005b65a5` gave, not the tile's centre
+/// where it stands. The orientation it keeps apart (`+0x188` to `+0x190`) stays as `CreateUnitAtTile`
+/// (0061ed60) wrote it: π, tilted with the ground. The rounds it also gives (`+0x2e4` from
+/// `class+0x5a0`) every made unit has.
+fn launch(world: &mut World<'_>, position: u32, corner: Option<(i32, i32)>) {
+    let unit = world.units[crate::map::index(position)];
+    if !crate::flight::flies(world.class_of(&unit).unit_class) {
+        return;
+    }
+    let unset = (crate::stood::UNSET, crate::stood::UNSET);
+    #[allow(clippy::cast_precision_loss, reason = "a tile of the map, or the unset one")]
+    let (x, y) = corner.map_or(unset, |(x, y)| (x as f32, y as f32));
+    // The map's `+0x1816fc`, the side of the square its diamond lies in, halved.
+    #[allow(clippy::cast_precision_loss, reason = "a map's side")]
+    let middle = world.map().side() as f32 * 0.5;
+    // ORIGINAL BUG: the point's x less its y, where the middle less its y was meant (005ad0fd).
+    let (east, north) = crate::turrets::normalized(middle - x, x - y);
+    let yaw = rts_engine::trig::arc_tan2(-east, north).store();
+    world.units[crate::map::index(position)].flight_milliseconds =
+        world.kind(unit.owner, unit.class).flight_milliseconds;
+    world.orientation_written(position, yaw, (0.0, 0.0));
+    let turned = &world.units[crate::map::index(position)];
+    assert!(turned.held_tilt == Some((0.0, 0.0)), "level, whatever the ground");
+    assert!(turned.kept_yaw.is_some(), "a flier steers by the orientation it was made with");
 }
 
 /// A word's bits as unsigned, as the original reuses them.

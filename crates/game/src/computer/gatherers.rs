@@ -339,11 +339,11 @@ impl Gatherers {
 impl Computers<'_> {
     /// The resource manager's first update (`Update_0048d263` with `+0x187` clear): the food
     /// lists, the player's citizens and fishing boats in list 0, and the timers armed: a boat
-    /// 30 s on, the idle return 15 s on. The original lists the citizens and boats as the
-    /// computer player is switched on (`RegisterAllPlayerUnits` 0048fab5, from `FUN_0043f3e7`
-    /// with its `+0xef9` clear, or `FUN_0048ffa8` with it set), before any update, walking the
-    /// player's unit list (`player+0x450`) with no test but the unit class and hit points
-    /// **[sure, read 2026-12-03]**; the port lists them here, which no tick separates.
+    /// 30 s on, the idle return 15 s on. List 0 stands already: a load's or a scenario's from the
+    /// player's registering (`RegisterAllPlayerUnits` 0048fab5, `World::register_all`), a new
+    /// random map's from each unit's making (slot 50, 0043f7cd), and the idles since. Found
+    /// empty, it is made here **[port]**: a game the port saved in its first ticks before
+    /// 2026-12-25 has none yet.
     pub(super) fn gatherers_first(&self, computer: &Computer, world: &mut World<'_>, now: u32) {
         let player = computer.player;
         let base = super::expansion::on_map(world, base_point(world, computer));
@@ -351,13 +351,12 @@ impl Computers<'_> {
         // `RefreshResourceSites_0048b778`: the forests first, then the food.
         gatherers.forests.list(world, base.map(|_| base_point(world, computer)));
         gatherers.list_food(world, base.map(|_| base_point(world, computer)));
-        // `RegisterAllPlayerUnits` (0048fab5): the player's unit list from its head
-        // (`crate::owner_lists`), each citizen or fishing boat with hit points into list 0.
-        for slot in world.owner_list(player) {
+        let unlisted = gatherers.count == 0;
+        for slot in world.owner_list(player).filter(|_| unlisted) {
             let unit = &world.units()[crate::map::index(slot)];
             let class = world.class_of(unit).unit_class;
             let listed = class == CITIZEN_CLASS || class == FISHING_BOAT_CLASS;
-            if unit.alive && listed && unit.hit_points > 0 {
+            if unit.alive && listed && unit.hit_points > 0 && unit.build_count == 0 {
                 gatherers.moved(unit.id, 0);
             }
         }
@@ -506,13 +505,12 @@ impl World<'_> {
         if player == 0 || player >= crate::world::PLAYER_COUNT_MAX {
             return;
         }
-        // Before a new game's first update nothing is listed, since that update lists every
-        // unit. A loaded player had its own in the game the file keeps: its lists stand from
-        // the load, and the update that arms its timers again leaves them as they are
-        // (`Computers::gatherers_relisted`), so a unit made between the two joins them here, and
-        // one that goes idle between the two moves to the back of list 0.
-        let loaded = self.computer_state.players[player].as_ref().is_some_and(|c| c.updated);
-        if !self.gatherers[player].built && !loaded {
+        // A computer player's lists stand before the first tick, so a unit that goes idle or is
+        // made before the resource manager's first update goes to the back of list 0 already. A
+        // load or a scenario registers every unit at hand (0048fab5 from 0048ffa8). In a new
+        // random map the player is built active and neither runs: slot 50 alone (0043f7cd,
+        // 0048b344) lists each unit as it is made.
+        if !self.gatherers[player].built && !self.registers(player) {
             return;
         }
         let class = self.class_of(&unit).unit_class;
@@ -566,29 +564,42 @@ mod tests {
         assert_eq!(members[..count].last(), Some(&rebuilt), "listed as made, by its new id");
     }
 
-    /// A citizen made after a load and before its player's first update joins list 0, as the
-    /// lists stand from the load; in a new game that first update lists it. NeoEE's own save of
-    /// a port game made a Female Citizen at its sixth tick and sent her for wood at tick 142,
-    /// where the port left her idle.
+    /// The lists stand from a player's registering, before its resource manager's first update:
+    /// each citizen in its list's order, then one that goes idle to the back, and one made there
+    /// at its end. That first update leaves them as they are. In The Peloponnesian War the men go
+    /// idle on the first tick and the women do not, so NeoEE gives the finished Farms to the
+    /// women; and NeoEE's own save of a port game made a Female Citizen at its sixth tick and
+    /// sent her for wood at tick 142, where the port left her idle.
     #[test]
-    fn a_citizen_made_just_after_a_load_is_listed() {
+    fn the_lists_stand_from_the_registering() {
+        use crate::units::{CITIZEN, FEMALE_CITIZEN};
         let mut fixture = Fixture::new();
         let kind = fixture.classes[2];
-        fixture.classes.resize(33, crate::classes::Class::default());
-        fixture.classes[32] = crate::classes::Class { unit_class: super::CITIZEN_CLASS, ..kind };
-        let attributes = [Attribute::default(); ATTRIBUTE_COUNT];
-        for loaded in [false, true] {
-            let mut world = fixture.world(3);
-            let computers = Computers::new(&world, 1 << 1, &attributes, ROSTER, Difficulty::Medium);
-            let mut computer = computers.computer(&world, 1);
-            computer.updated = loaded;
-            world.computer_state.players[1] = Some(computer);
-            assert!(!world.gatherers[1].built, "its first update to come");
-            let citizen = world.spawn(1, 32, 3.5, 3.5, None).unwrap();
-            let index = world.index_of(citizen).unwrap();
-            world.gatherers_gained(index);
-            assert_eq!(world.gatherers[1].len(0), u32::from(loaded), "listed after a load alone");
+        fixture.classes.resize(usize::from(FEMALE_CITIZEN) + 1, kind);
+        for class in [CITIZEN, FEMALE_CITIZEN] {
+            fixture.classes[usize::from(class)] =
+                crate::classes::Class { unit_class: super::CITIZEN_CLASS, ..kind };
         }
+        let attributes = [Attribute::default(); ATTRIBUTE_COUNT];
+        let mut world = fixture.world(3);
+        let computers = Computers::new(&world, 1 << 1, &attributes, ROSTER, Difficulty::Medium);
+        let man = world.spawn(1, CITIZEN, 3.5, 3.5, None).unwrap();
+        let woman = world.spawn(1, FEMALE_CITIZEN, 5.5, 3.5, None).unwrap();
+        assert_eq!(world.gatherers[1].len(0), 0, "nobody registered yet");
+        computers.start(&mut world);
+        let mut members = [0u32; LISTED_MAX];
+        assert!(!world.gatherers[1].built, "its first update to come");
+        assert_eq!(world.gatherers[1].members(0, &mut members), 2, "both registered");
+        assert_eq!(members[..2], [man, woman], "in the player's list's order");
+        let index = world.index_of(man).unwrap();
+        world.enter(index, crate::behavior::action::IDLE);
+        let late = world.spawn(1, FEMALE_CITIZEN, 7.5, 3.5, None).unwrap();
+        world.gatherers_gained(world.index_of(late).unwrap());
+        let computer = computers.computer(&world, 1);
+        computers.gatherers_first(&computer, &mut world, 275);
+        assert!(world.gatherers[1].built, "the first update made");
+        assert_eq!(world.gatherers[1].members(0, &mut members), 3, "all three");
+        assert_eq!(members[..3], [woman, man, late], "the man behind her, then the one made");
     }
 
     /// A citizen that dies leaves its list at once; a fishing boat that sinks stays in its own,

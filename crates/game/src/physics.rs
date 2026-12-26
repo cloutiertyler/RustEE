@@ -295,6 +295,7 @@ impl World<'_> {
     pub(crate) fn fly_step(&mut self, index: u32) -> bool {
         // A carrier airplane first takes the scale its height gives (`crate::airplane`).
         self.shrink_while_low(index);
+        self.take_kept_orientation(index);
         let mut unit = self.units()[crate::map::index(index)];
         let class = *self.class_of(&unit);
         assert!(airborne(class.unit_class), "airplanes and air animals only");
@@ -418,6 +419,7 @@ impl World<'_> {
     /// it turns one way and otherwise it flies on.
     pub(crate) fn free_flight(&mut self, index: u32) {
         self.shrink_while_low(index);
+        self.take_kept_orientation(index);
         let unit = self.units()[crate::map::index(index)];
         // The orientation's forward column added to the position, each entry stored.
         let ahead = crate::flight::forward_step(
@@ -430,7 +432,7 @@ impl World<'_> {
         let heading = unrounded_heading(unit.yaw, unit.attitude.pitch);
         let error = heading_error(heading.store(), atan2(-(target.0 - unit.x), target.1 - unit.y));
         assert!(error.abs() < 0.1, "the point lies straight ahead");
-        self.flight_on(index, target, (heading, error), (unit.attitude.pitch, false));
+        self.flight_on(index, target, (heading, error), (sin(unit.attitude.pitch), false));
         assert!(self.units()[crate::map::index(index)].id == unit.id, "the same airplane");
     }
 
@@ -444,30 +446,43 @@ impl World<'_> {
         let unit = self.units()[crate::map::index(index)];
         let class = *self.class_of(&unit);
         let shown = crate::flight::shown_attitude(&unit, &class).0;
+        // An airplane that stands by its file's axes (`crate::file_axes`) starts from those: the
+        // turn copies the whole transformation (0054ae62) and reads all three from the copy.
+        let filed = unit.file_rows();
         let target = match aim {
             Some((x, y)) => (x, y, unit.attitude.altitude),
             None => {
-                let along = crate::flight::forward_offset((unit.yaw, shown), 5.0, 1.0);
+                let along = match filed {
+                    Some(rows) => (rows[1] * 5.0, rows[5] * 5.0),
+                    None => {
+                        let along = crate::flight::forward_offset((unit.yaw, shown), 5.0, 1.0);
+                        (along.0, along.1)
+                    }
+                };
                 (unit.x + along.0, unit.y + along.1, unit.z)
             }
         };
-        let heading = unrounded_heading(unit.yaw, shown);
+        let (heading, up) = match filed {
+            Some(rows) => (rts_engine::trig::arc_tan2(-rows[1], rows[5]), rows[9]),
+            None => (unrounded_heading(unit.yaw, shown), sin(shown)),
+        };
         let desired = atan2(-(target.0 - unit.x), target.1 - unit.y);
         let error = crate::facing::turning_error(&class, heading.store(), desired);
         assert!(error.is_finite(), "an angle");
-        self.flight_on(index, target, (heading, error), (shown, true));
+        self.flight_on(index, target, (heading, error), (up, true));
         assert!(self.units()[crate::map::index(index)].id == unit.id, "the same airplane");
     }
 
     /// The common step of [`World::free_flight`] and [`World::turning_flight`]: the yaw toward
-    /// `target`, the pitch read back from `pitch`, the speed, along the new facing. One `turning`
+    /// `target`, the pitch read back from the forward column's height `up`,
+    /// the speed, along the new facing. One `turning`
     /// toward its target may have a waypoint left, whose distance then caps its speed.
     fn flight_on(
         &mut self,
         index: u32,
         target: (f32, f32, f32),
         turn: (X87, f32),
-        (pitch, turning): (f32, bool),
+        (up, turning): (f32, bool),
     ) {
         let unit = self.units()[crate::map::index(index)];
         let class = *self.class_of(&unit);
@@ -477,10 +492,8 @@ impl World<'_> {
         let (yaw, yaw_rate, order) = self.flight_turn(&unit, &class, (target.0, target.1), turn);
         let reach = crate::flight::distance((unit.x, unit.y, unit.z), target);
         let turn_rates = self.rates_of(&unit).turning();
-        let mut pitched = unit;
-        pitched.attitude.pitch = pitch;
-        let (pitch, pitch_rate) = crate::airplane::airplane_pitch(
-            &pitched,
+        let (pitch, pitch_rate) = crate::airplane::airplane_pitch_from(
+            (up, unit.attitude.pitch_rate),
             turn_rates,
             (unit.z, target.2),
             (reach.store(), &time),
@@ -495,6 +508,9 @@ impl World<'_> {
         self.relocate(index, x, y);
         let on_map = self.units()[crate::map::index(index)].off_map.is_none();
         let flown = self.unit_mut(index);
+        // It writes the orientation with the transformation (`+0x188`, 0054ae53): what a turn
+        // toward a target, which starts from the facing shown, left apart is gone.
+        flown.kept_yaw = None;
         (flown.yaw, flown.yaw_rate, flown.speed) = (yaw, yaw_rate, speed);
         (flown.z, flown.attitude.pitch, flown.attitude.pitch_rate) = (z, pitch, pitch_rate);
         if on_map && self.units()[crate::map::index(index)].tile() != unit.tile() {
@@ -1002,6 +1018,34 @@ pub(crate) mod tests {
         let (on, toward) = (flown(None), flown(Some((44.5, 72.5))));
         assert!(on.yaw.abs() < 1.0e-3 && on.y > 64.5, "straight on: {}", on.yaw);
         assert!(toward.yaw > 1.0e-3 && toward.speed > 0.0, "to the left: {}", toward.yaw);
+    }
+
+    /// One that stands by its file's axes turns from those (0054ae62 copies the transformation),
+    /// not from the facing it is known by, and has its own from then on.
+    #[test]
+    fn a_turning_airplane_starts_from_its_files_axes() {
+        let mut fixture = Fixture::sized(64);
+        let class = &mut fixture.classes[1];
+        class.unit_class = 3;
+        (class.acceleration, class.maximum_velocity) = (1.0, 2.0);
+        (class.angular_acceleration, class.maximum_angular_velocity) = (1.0, 1.0);
+        let mut world = fixture.world(3);
+        let id = world.spawn(1, 1, 64.5, 64.5, None).unwrap();
+        let index = world.index_of(id).unwrap();
+        let flier = world.unit_mut(index);
+        (flier.speed, flier.yaw, flier.kept_yaw) = (2.0, 0.7, Some(0.0));
+        // A turn of 1.1 on the level.
+        let (sine, cosine) = 1.1f32.sin_cos();
+        let mut matrix = [0.0f32; 16];
+        (matrix[0], matrix[1], matrix[4], matrix[5]) = (cosine, -sine, sine, cosine);
+        (matrix[10], matrix[15]) = (1.0, 1.0);
+        world.keep_file_axes(index, &matrix);
+        assert!(world.unit(id).unwrap().file_rows().is_some(), "by the file's");
+        world.turning_flight(index, None);
+        let flown = world.unit(id).unwrap();
+        assert!((flown.yaw - 1.1).abs() < 2.0e-3, "straight on along them: {}", flown.yaw);
+        assert!(flown.x < 64.5 && flown.y > 64.5, "it moved so");
+        assert_eq!((flown.kept_yaw, flown.file_axes), (None, None), "one facing now");
     }
 
     /// An air animal (unit class 28) flies as an airplane does: the straight line over the

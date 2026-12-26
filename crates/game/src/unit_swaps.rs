@@ -2062,7 +2062,11 @@ mod tests {
         world.queue_unit_swap(old, new);
         world.apply_unit_swaps();
         let lists = [0u8, 3].map(|l| world.gatherers[1].len(l));
-        assert_eq!(lists, [0, 1], "out of the unassigned, into the site's list");
+        // The new one was put in the unassigned as it was made (`World::registers`), and the swap
+        // only adds it to the site's list (0048a4ec), so it stands in both; the old is in neither.
+        assert_eq!(lists, [1, 1], "the new one alone, into the site's list");
+        world.gatherers[1].remove(new);
+        assert_eq!([0u8, 3].map(|l| world.gatherers[1].len(l)), [0, 0], "the old one is out");
         assert_eq!(world.walls[1].pieces[0], new, "the piece followed");
         let held = world.computer_state.players[1].as_ref().unwrap().held_town_for_test();
         assert_eq!(held, None, "the hold let go");

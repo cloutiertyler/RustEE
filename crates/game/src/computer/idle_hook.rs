@@ -303,6 +303,31 @@ mod tests {
         assert_eq!(pooled, Some(transport), "the personnel's again");
     }
 
+    /// Idle stands the unit before its hook (0061ad41), so a fighter handed back there, which a
+    /// sub-group sends off at once, prepares to move standing: it brakes meanwhile. The port left
+    /// it turning to its last goal's facing, which with that goal gone moved nothing, and a tank
+    /// of Preparations for Invasion stopped two ticks behind NeoEE's.
+    #[test]
+    fn an_idle_unit_sent_on_by_its_hook_brakes() {
+        use crate::behavior::Physics;
+        let mut fixture = harbour();
+        let (mut world, _) = at_sea(&mut fixture);
+        // The sub-group of its area stands four tiles off.
+        let comrade = world.spawn(1, 1, 28.5, 30.5, None).unwrap();
+        crate::computer::area_groups::place_pooled(&mut world, 1, comrade);
+        let fighter = world.spawn(1, 1, 24.5, 30.5, None).unwrap();
+        let index = world.index_of(fighter).unwrap();
+        world.hold_for_computer(fighter);
+        groups::leave_area(&mut world, 1, fighter);
+        world.unit_mut(index).physics = Physics::TurnToFacing;
+        world.enter(index, action::IDLE);
+        assert!(!world.held_by_computer(1, fighter), "handed back");
+        let unit = world.unit(fighter).unwrap();
+        assert_eq!(unit.action, action::PREPARE_TO_MOVE, "sent on");
+        assert!(unit.waypoints_left() > 0, "somewhere to go");
+        assert_eq!(unit.physics, Physics::Stand, "as Idle left it");
+    }
+
     /// Each unload goal keeps its own water point (`+0x24`, `ComputeApproachPoints_00615cf5`):
     /// the unload a loaded transport gets behind the one it is carrying out (0048ce8f) leaves
     /// the ship going where that one's leads (00615aa4). In mixed game 5003 the port took the

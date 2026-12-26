@@ -1294,12 +1294,15 @@ pub(crate) enum Killed {
     Replaced,
     /// `(0, 0, 1)`: replaced by another player's unit (`ChangeUnitOwner_00638670`).
     Converted,
+    /// A runway piece of an Airport handed over ([`World::replace_runway_pieces`]): as `Replaced`,
+    /// but it leaves its owner's towns after the Airport does, not at its kill.
+    HandedPiece,
 }
 
 impl Killed {
     /// Whether another unit takes its place.
     fn silent(self) -> bool {
-        matches!(self, Self::Replaced | Self::Converted)
+        matches!(self, Self::Replaced | Self::Converted | Self::HandedPiece)
     }
 }
 
@@ -3281,7 +3284,7 @@ impl<'a> World<'a> {
         if !unit.foundation {
             self.gain_queues_sectors(index);
         }
-        self.replace_runway_pieces(index);
+        let (pieces, count) = self.replace_runway_pieces(index);
         // Finished, it is gained again (`SetConstructionFinished(0, 0, 1)`, then `(1, 0, 1)`),
         // a wonder is registered by its new owner, and a building moves the units off its
         // footprint (`crate::eviction`).
@@ -3296,6 +3299,12 @@ impl<'a> World<'a> {
         // them in [`World::give_to`]), and, a listed wonder, unregisters it (`crate::wonders`).
         if previous == owner || !self.asks_again(old) {
             self.town_lost_to(index, previous);
+        }
+        // Its kill goes on down its chain, so an Airport's pieces leave the towns after it, one
+        // at a time (`RemoveBuildingFromTowns_00559eca` for each, probed in NeoEE's own code).
+        for &piece in &pieces[..crate::map::index(count)] {
+            assert_eq!(self.units[crate::map::index(piece)].owner, previous, "his piece still");
+            self.town_lost(piece);
         }
         // And it queues the sectors for the next tick, which counts for a begun site alone.
         self.queue_sub_sectors(index, true);
@@ -4471,7 +4480,9 @@ impl<'a> World<'a> {
         // `OnUnitKilled` (0055c397) once more: one finished with its site while it lay dead joined
         // a town then ([`World::finish_parts`]), and leaves it now.
         self.queue_sub_sectors(index, true);
-        self.town_lost(index);
+        if how != Killed::HandedPiece {
+            self.town_lost(index);
+        }
         if part.corpse == 0 {
             return;
         }
@@ -4587,7 +4598,9 @@ impl<'a> World<'a> {
         // first (0043f745) and its managers after (0043f75e), so what the building was making
         // is asked for again at the town nearest it once it is gone, never at the one its loss
         // emptied.
-        self.town_lost(index);
+        if how != Killed::HandedPiece {
+            self.town_lost(index);
+        }
         // `OnUnitKilled` takes a wall that dies unfinished off its owner's repair sites, and a
         // computer player's lets its resource centers' drop site go (`ForgetBuilding` 00488a74).
         self.drop_repair_site(index);
@@ -4603,7 +4616,7 @@ impl<'a> World<'a> {
         if !how.silent() {
             self.wall_unit_lost(index);
         }
-        if how != Killed::Replaced {
+        if !matches!(how, Killed::Replaced | Killed::HandedPiece) {
             self.note_lost_to_attack(index);
             // Then the exploration manager forgets it (`FUN_0047b2f9`).
             self.explorer_lost(index);

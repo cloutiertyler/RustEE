@@ -66,6 +66,7 @@ it came from, and a bug nobody remarked on when porting is not here.
 | 23 | Set AI Variable 54 writes the field of variable 110, so 54 cannot be set. | 54's own field (`+0xbd4`). | 005b0581..005b133d | `game/src/computer/variables.rs` `set`, cases 54 and 110 | sure | `// ORIGINAL BUG: 54 writes 110's field (+0xbd0), so 54 cannot be set.` |
 | 24 | Once a building variable (30 to 42) is set for one player, a flag stays up and a copy of the effect is recorded for every later player of the loop. | Clear it for each player. | 0059fe04 (its caller) | `game/src/triggers/extra.rs` `record` (the caller decides) | as read | `// ORIGINAL BUG: the caller's flag is never cleared, so later players add a copy too.` |
 | 65 | A scenario's Create AI Military Group aimed at the world's first unit (id 0) reads the 0 as no target when it looks up where to go and against whom, so the group is sent to the map's corner, against the world's player. | Test for -1, as Modify AI Military Target does. | 005ab8be (005abc54, 005abcfb) | `game/src/triggers/ai.rs` `create_group` | as read | `// ORIGINAL BUG: the id 0 is read as no target (005abc54), so an order aimed at the` |
+| 70 | A scenario's trigger that creates an aircraft or a bird turns it toward the middle of the map, but takes the point's x less its y for the way north, so it faces somewhere else unless its x is the middle's. | The middle less its y. | 005acd49 (005ad0fd) | `game/src/triggers/effects.rs` `launch` | sure | `// ORIGINAL BUG: the point's x less its y, where the middle less its y was meant (005ad0fd).` |
 
 ## 4. Computer players
 
@@ -146,6 +147,12 @@ something, and the port takes a safe way instead, marked **[port]** at the place
   of address 0x30 at 0060bb19. Watched in the emulator (game 1120): computer 6 had converted player
   3's farm builder at tick 16,498, one of its own citizens on that Farm died at 21,061, and
   21,151 crashed. The port leaves the citizen idle and plays on (`game/src/computer/build.rs`);
+- **a computer player with an old wall still waiting to be built would close the game as it meets its
+  next epoch**, as read and not seen. The clean-up of the queues below that epoch (00468386) reads the
+  last epoch of each entry's technology without asking whether it has one, and the old wall types
+  that some campaign files still ask for (the Trojan War's: class 45) have none: a read of address
+  0x18. The port leaves the entry where it is
+  (`game/src/computer/build.rs` `drop_obsolete_requests`);
 - **a ship's unload can close the game on every machine at once**, a person's or a computer
   player's. The goal's constructor asks the ship's approach (slot 57, 00607410) for a water point:
   00609869 starts from (0, 0) and leaves it when the shore tiles it lists give none, though slot 61

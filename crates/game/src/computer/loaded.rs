@@ -377,8 +377,11 @@ const COUNT_LIMIT: u32 = 300;
 /// count, the area and the town; kept when the type is a class with a tech and the count under
 /// 300), epoch by epoch, into the port's one request list (`computer::build`): the buildings
 /// first, then the units, which keeps each queue's and each list's order. Nothing joins the
-/// demand: the file's demand is its own. A request for a type with no queue is not
-/// kept; one past [`REQUESTS_MAX`] stops the load (`crate::load_room` refuses such a file).
+/// demand: the file's demand is its own. A building stays in the queue it was in, whatever its
+/// type's own is (`EECPBuildManager::Load` 00467d18): the campaigns' files still ask for the old
+/// Palisade walls, a type the table no longer has, and each stands in turn before what can be
+/// built. A unit of a type nothing makes is not kept; a request past [`REQUESTS_MAX`] stops the
+/// load (`crate::load_room` refuses such a file).
 fn with_requests(
     mut loaded: Loaded,
     civilization: &scenario::computer_fields::CivilizationManager<'_>,
@@ -388,18 +391,19 @@ fn with_requests(
     let mut file = |request: Request| {
         crate::room::push("requests of a file", &mut loaded.requests, &mut count, request);
     };
-    let queued = |class: u32| {
-        u16::try_from(class).ok().filter(|c| super::build::class_epoch(world, *c).is_some())
-    };
-    for queue in &civilization.places {
+    let known = |class: &u16| usize::from(*class) < world.rules.classes.len();
+    for (queue, epoch) in civilization.places.iter().zip(0u8..) {
         for entry in queue.iter() {
             let ([class, x], y) = (entry.tile, entry.word);
-            let Some(class) = queued(u32::try_from(class).unwrap_or(u32::MAX)) else { continue };
+            let Some(class) = u16::try_from(class).ok().filter(known) else { continue };
+            let own = super::build::class_epoch(world, class) == Some(epoch);
             let spot = match (u16::try_from(x), u16::try_from(y)) {
                 (Ok(x), Ok(y)) => (x, y),
                 _ => (0, 0),
             };
-            file(Request { class, count: 1, building: true, spot });
+            let list = if own { 0 } else { epoch + 1 };
+            assert!(list <= crate::techs::EPOCH_COUNT, "the file has a queue an epoch");
+            file(Request { class, count: 1, building: true, spot, list });
         }
     }
     for list in &civilization.classes {
@@ -412,7 +416,13 @@ fn with_requests(
             }
             let asked = u16::try_from(entry.word).expect("under the limit");
             let town = super::build::town_word(u32::try_from(entry.signed).unwrap_or(0));
-            file(Request { class, count: asked, building: false, spot: (town, entry.half) });
+            file(Request {
+                class,
+                count: asked,
+                building: false,
+                spot: (town, entry.half),
+                list: 0,
+            });
         }
     }
     loaded.request_count = u16::try_from(count).expect("bounded");
@@ -1088,6 +1098,44 @@ pub(super) mod tests {
         assert_eq!(held.timers[3], 0xffff_0000, "the mark kept");
     }
 
+    /// A building stays in the queue the file has it in, one of a type the table no longer makes
+    /// too (`EECPBuildManager::Load` 00467d18, the Trojan War's old walls): the queue's turn is
+    /// spent on it. One in its type's own queue is as one queued in play. Its words bring it
+    /// back, and no queue past the last is read.
+    #[test]
+    fn a_file_s_buildings_keep_their_queues() {
+        use scenario::computer_fields::Spot;
+        let mut fixture = crate::world::tests::Fixture::new();
+        fixture.classes[2] = crate::classes::Class::default();
+        let world = fixture.world(2);
+        assert_eq!(crate::computer::build::class_epoch(&world, 2), None, "nothing makes it");
+        let own = crate::computer::build::class_epoch(&world, 4).expect("a tech makes it");
+        let entry = |class: i32| Spot { tile: [class, 5], word: 6 };
+        let (mut first, mut second) = ([0u8; 24], [0u8; 12]);
+        let mut saved = Saved::blank();
+        let places = &mut saved.civilization.places;
+        places[usize::from(own)] = List::encode(&[entry(4), entry(2)], &mut first).unwrap();
+        places[usize::from(own) + 1] = List::encode(&[entry(4)], &mut second).unwrap();
+        let held = Loaded::from_saved(&saved, 0, &world);
+        let requests = &held.requests[..usize::from(held.request_count)];
+        let queued: std::vec::Vec<_> =
+            requests.iter().map(|r| (r.class, r.list, r.queue(&world))).collect();
+        let here = own + 1;
+        assert_eq!(queued, [(4, 0, Some(own)), (2, here, Some(own)), (4, here + 1, Some(here))]);
+        let mut words: std::vec::Vec<_> =
+            requests.iter().flat_map(|r| [r.word(), r.spot_word()]).collect();
+        let read = |words: &[u32]| {
+            let mut left = words.iter().copied();
+            let mut read: std::boxed::Box<[Request; REQUESTS_MAX]> =
+                std::vec![Request::NONE; REQUESTS_MAX].try_into().expect("as long");
+            Computer::read_requests(3, &mut || left.next(), &mut read).map(|count| (count, read))
+        };
+        let (count, back) = read(&words).expect("a list");
+        assert_eq!((count, &back[..3]), (3, requests), "as they were");
+        words[2] |= 0x7f << 24;
+        assert!(read(&words).is_none(), "no such queue");
+    }
+
     /// The combat manager's marks come back from the file (`LoadCombatManager_004708a1`): the
     /// wonder target pending, the enemy winning, the front check time, and the cells hit with
     /// their counts; the sub-groups of a package left out of the file take mode 1 and leave
@@ -1346,8 +1394,8 @@ pub(super) mod tests {
             explorers: explore::Explorers::kept(&[9, 10]),
             ..Loaded::default()
         };
-        held.requests[0] = Request { class: 4, count: 1, building: true, spot: (3, 5) };
-        held.requests[1] = Request { class: 2, count: 250, building: false, spot: (0, 7) };
+        held.requests[0] = Request { class: 4, count: 1, building: true, spot: (3, 5), list: 0 };
+        held.requests[1] = Request { class: 2, count: 250, building: false, spot: (0, 7), list: 0 };
         held.request_count = 2;
         let mut words = std::vec::Vec::new();
         held.visit(&mut |word| words.push(word));

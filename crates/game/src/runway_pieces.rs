@@ -157,11 +157,16 @@ impl World<'_> {
     /// its byte `+0x345`, [`crate::sight::waiting_to_begin`]) as `CreateUnitAtTile`'s fifth
     /// argument, which goes to both the new unit's `virtual_25` and `PlaceAirportPieces`;
     /// `CopyFrom` (005e979b) copies no chain link. Then the old airport is killed without a body (slot 24 with `(0, 0, 1)`), and its
-    /// Dead queues its chain, the old pieces, for delete. Returns the new pieces made.
-    pub(crate) fn replace_runway_pieces(&mut self, airport: u32) -> u32 {
+    /// Dead queues its chain, the old pieces, for delete. Returns the old pieces
+    /// and their count: they leave their owner's towns once the airport has
+    /// ([`World::given_away`]).
+    pub(crate) fn replace_runway_pieces(
+        &mut self,
+        airport: u32,
+    ) -> ([u32; CHAIN_MAX as usize], u32) {
         let head = self.units[crate::map::index(airport)];
         if head.class != AIRPORT || head.held || !head.alive {
-            return 0;
+            return ([0; CHAIN_MAX as usize], 0);
         }
         let mut old = [0u32; CHAIN_MAX as usize];
         let mut count = 0usize;
@@ -176,12 +181,12 @@ impl World<'_> {
             let part = self.units[crate::map::index(piece)];
             if part.alive {
                 self.units[crate::map::index(piece)].hit_points = 0;
-                self.kill_alone_as(piece, crate::units::Killed::Replaced);
+                self.kill_alone_as(piece, crate::units::Killed::HandedPiece);
             } else if part.hit_points > 0 {
                 // The old airport's Kill goes down its chain and asks only for hit points
                 // (005ed46b), so a dead piece that builders raised dies with it for its old
                 // owner, whom it kept in the game.
-                self.killed_again(piece, crate::units::Killed::Replaced);
+                self.killed_again(piece, crate::units::Killed::HandedPiece);
             }
         }
         // Only now does the first piece leave the airport: each dies with the one before it still
@@ -195,7 +200,7 @@ impl World<'_> {
         let made = self.place_runway_pieces(airport, crate::sight::waiting_to_begin(&head), true);
         assert!(count < CHAIN_MAX as usize, "a bounded chain");
         assert!(made == 0 || self.chain_next(airport).is_some(), "the new pieces follow it");
-        made
+        (old, u32::try_from(count).expect("a bounded chain"))
     }
 
     /// The parts after site `site` as it begins (`EEUGBuildRepair` 0060d7a5): each part still
@@ -414,6 +419,84 @@ mod tests {
             let _ = twin.random_fraction();
         }
         assert_eq!(world.random_fraction(), twin.random_fraction(), "four bob draws spent");
+    }
+
+    /// An Airport that changes hands leaves its old owner's town before its runway pieces do
+    /// (`RemoveBuildingFromTowns_00559eca`, called for the Airport, then for each piece in chain
+    /// order; probed in NeoEE's own code on the campaign's Cavalry of the Sky), whether a trigger
+    /// gives it away in place or a priest converts it, which makes a unit of its own. On a town of
+    /// the four alone, in a row, the hull shrinks from the Airport's end: the next piece becomes
+    /// its corner and gets a point, with its draws, and then the piece after that. An airplane
+    /// inside goes with it and one flying stays its owner's, and neither lays a point.
+    #[test]
+    fn an_airport_changing_hands_leaves_its_town_before_its_pieces() {
+        for (converted, planes) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mut fixture = Fixture::sized(12);
+            fixture.players = 3;
+            with_runway(&mut fixture);
+            fixture.classes[usize::from(AIRPORT)].transport_capacity = 4;
+            let mut plane = fixture.classes[1];
+            (plane.unit_class, plane.can_fly, plane.population) = (3, true, 1);
+            plane.flight.height = 1.0;
+            fixture.classes[1] = plane;
+            let point = usize::from(crate::start::PATH_POINT);
+            let count = fixture.classes.len().max(point + 1);
+            fixture.classes.resize(count, crate::classes::Class::default());
+            (fixture.classes[point].present, fixture.classes[point].hit_points) = (true, 1);
+            let mut world = fixture.world(3);
+            world.start_towns();
+            let airport = world.spawn(1, AIRPORT, 9.0, 13.0, None).unwrap();
+            world.gain_finished(airport);
+            let index = world.index_of(airport).unwrap();
+            let flown = planes.then(|| {
+                let [inside, outside] =
+                    [7.5, 13.5].map(|x| world.spawn(1, 1, x, 9.5, None).unwrap());
+                let at = world.index_of(inside).unwrap();
+                world.board(at, index);
+                assert_eq!(world.occupants(airport).1, 1, "one inside");
+                (at, outside)
+            });
+            let tiles = |world: &World<'_>, owner: u8| -> std::vec::Vec<(u16, u16)> {
+                let points = world.town_points().iter().filter(|p| p.owner == owner);
+                let mut tiles: std::vec::Vec<_> = points.map(|p| p.tile).collect();
+                tiles.sort_unstable();
+                tiles
+            };
+            let before = tiles(&world, 1);
+            assert_eq!(before.len(), 2, "a point at each end: {before:?}");
+            let mut twin = rts_engine::random::Random::with_state(world.random_state());
+            world.added.ticking = true;
+            let base = if converted {
+                world.convert(index, 2).expect("room for it")
+            } else {
+                world.set_owner(index, 2);
+                world.units()[crate::map::index(index)].id
+            };
+            let mut draws = 0u32;
+            while twin.state() != world.random_state() {
+                let _ = twin.generate();
+                draws += 1;
+                assert!(draws < 64, "the same generator");
+            }
+            world.add_pending_units();
+            world.added.ticking = false;
+            world.apply_unit_swaps();
+            assert!(world.town_list(1).towns().is_empty(), "the old owner's town is gone");
+            assert!(tiles(&world, 1).is_empty(), "and its points");
+            assert_eq!(tiles(&world, 2), before, "the new owner's town has the same");
+            if let Some((inside, outside)) = flown {
+                let inside = world.units()[crate::map::index(inside)];
+                assert_eq!((inside.owner, inside.held), (2, true), "inside, its new owner's");
+                assert_eq!(world.occupants(base).1, 1, "in the new airport");
+                assert_eq!(world.unit(outside).unwrap().owner, 1, "the one flying is not");
+            }
+            // Four bob draws, then three for each point laid: the new owner's one with the
+            // airport and one with each piece as his hull grows, and the two the old hull got as
+            // it shrank (its pieces leaving first, from the middle and the far end, lay none). An
+            // airplane inside is made anew with three of its own, the same down either road.
+            let own = if planes { 3 } else { 0 };
+            assert_eq!(draws, 4 + 3 * 4 + 3 * 2 + own, "two points on the shrinking hull");
+        }
     }
 
     /// An Airport laid as a foundation lays its pieces as foundations at one hit point. As the

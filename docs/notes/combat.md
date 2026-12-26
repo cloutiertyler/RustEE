@@ -1639,6 +1639,10 @@ Read with an agent; the fields were checked in the user's data.
   `floor(maximum × ratio + 1e-5)` (`fild` stats `+0x148`, `fmul` the ratio, `fadd`
   `_DAT_00825f50`, `FUN_0053ba92`), raised to 1 when that is 0 but the ratio was not; the same
   is done for `+0x29c`, `+0x28c` and `+0x284`. In the user's saves every ratio lies in 0..1.
+  A scenario's `+0x29c`, the hit points last seen, can be above 1 (111 of 65 in The Peloponnesian
+  War, probed in NeoEE's own code): the editor never updates a unit, so one whose class has fewer
+  hit points by the save keeps its old ones there, and TakingLightDamage holds at its first
+  update. A citizen then enters FleeDanger, finds no threat and goes idle again.
   Ported (`World::restore_mana`, from `game::original`).
 - **The attempt.** Skipped while `DAT_00918ea0` is set or until the start delay has passed
   since `+0x300`. Each update adds the elapsed milliseconds to an accumulator (`+0x2b8`); below

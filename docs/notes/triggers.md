@@ -212,8 +212,8 @@ Counts are defined / files / references from triggers.
 | 7 | `FUN_005b1826` | behaviour switch on +0x15c: 0 explore, 1 stop, 2/3 lock/unlock (+0x33c on the unit and its gate's parts 1 and 3), 4 patrol its town (not ported), 5 to 10 stances (`notes/trigger_object_effects.md` 2) | 75 / 21 / 77 |
 | 8, 12 | `FUN_005b1b4c` | set an attribute: index +0x148 < 20 per unit (`FUN_005b8823`, value +0x14c, op +0x108); >= 20 for the whole unit class **[likely]** (`SetObjectAttribute` / `SetObjectClassAttribute`) | 259, 233 / 34, 32 / 260, 229 |
 | 9 | `FUN_005acc11` | change owner to player spec +0xd8 (`FUN_00638670`): resolve, sort the living units (class 0x2a, the Farm, last; then id descending: `CompareUnitsForTransfer_005acb49`), and name the owner per unit (`FUN_005a23f6(spec, 0, 1)`, so a drawn spec draws for every unit); -1 (an any-spec) and the world give nobody the unit **[sure]** (`EESETSETSetObjectOwner`) | 151 / 28 / 158 |
-| 10 | `FUN_005ac64e` | rename: an object frozen, testing anything or with a parent is resolved. The name (+0x8c) goes on a **class record of a player** (`player+0x878[class]`, string `+0x4c`, 005b4775), which every unit of the class he owns shares through `+0x34`: for each living unit listed, its owner's record of its class; with none listed, for each player the owner spec names (picked, with draws), the class `PickUnitClass_005b636a` gives (with its draw). The status panel shows it in place of the class's string (006549c1) **[sure]** (`EESETSETSetObjectName`; `triggers::class_names`) | 325 / 36 / 351 |
-| 11 | `FUN_005aee9a` | face: each living complex unit, idle if a script drives it, with an angular speed, facing a degree or more off `+0x14c` degrees (`DAT_00830798`, compared unwrapped) turns: with `+0x190` snapped (`SetOrientationYPR`, aligned to the ground), else its goals dropped and a turn goal pushed (action 8000) **[sure]** | 85 / 15 / 100 |
+| 10 | `FUN_005ac64e` | rename: an object frozen, testing anything or with a parent is resolved. The name (+0x8c) goes on a **class record of a player** (`player+0x878[class]`, string `+0x4c`, 005b4775), which every unit of the class he owns shares through `+0x34`: for each living unit listed, its owner's record of its class; with an empty list (a fixed list whose units are gone is not empty: `Resolve` erases only from a list it has just made), for each player the owner spec names (picked, with draws), the class `PickUnitClass_005b636a` gives (with its draw). The status panel shows it in place of the class's string (006549c1) **[sure]** (`EESETSETSetObjectName`; `triggers::class_names`) | 325 / 36 / 351 |
+| 11 | `FUN_005aee9a` | face: each living complex unit, idle if a script drives it, with an angular speed, facing a degree or more off `+0x14c` degrees (`DAT_00830798`, compared unwrapped, the heading read from the first column of its transformation, 005aefab, which leaning both ways turns from its yaw) turns: with `+0x190` snapped (`SetOrientationYPR`, aligned to the ground), else its goals dropped and a turn goal pushed (action 8000) **[sure]** | 85 / 15 / 100 |
 
 **Object to area (kind 6, 005b32cb) [sure unless marked].** With both the object and the area
 present: unless the area's anchor is unset (-10000) or negative (`IsPointUnset_005aa1aa`,
@@ -325,8 +325,19 @@ ship stands on the tile's corner; the ships' turns it nowhere, yaw 0, where the 
 one: by its player (slot 1 with 0 and 1, `AddPendingUnits` 0055f8bb), then by the world
 (`FlushQueuedPlacements` 0053b8ac), so the trigger's next effect, or another's in the same tick,
 finds it (Heroes and Combat Skills makes a transport and sends it off with two effects of one
-trigger) **[sure]**; fliers are refuelled, rearmed and turned
-**[gap: the turn]**; mana is filled; with an attribute test the unit's attribute is set to a value
+trigger) **[sure]**; a flier (its class's `+0x5d4` bit 0: airplanes,
+helicopters and birds) is given its flight time (`+0x28c` from its owner's stats `+0x130`, a bird
+too), its rounds (`+0x2e4` from its class's `+0x5a0`) and a turn, level: the yaw is
+`UMArcTan2(-dx, dy)` of the normalized vector from the picked point `(x, y)`, not from the tile's
+centre it stands on, to the middle of the map, `dx = N/2 - x`, but with `dy = x - y` where
+`N/2 - y` was surely meant (005ad0fd, `notes/original_bugs.md` 70); only the transformation is
+written, so its own orientation (`+0x188` to `+0x190`) keeps the π and the tilt it was made with,
+and its first step starts from those **[sure: read in the machine code, 005ad0a5 to
+005ad16c; NeoEE's yaws at 005ad15a are the port's, bit for bit, for the airplane Cavalry of the Sky
+makes at tick 1 and the three balloons of The Red Baron, 2026-12-25]**;
+a unit whose class keeps mana gets all of it (its
+stats' `+0x148`, where one trained starts with none; a priest of We Band of Brothers converts with
+it at tick 813); with an attribute test the unit's attribute is set to a value
 `SetUnitAttribute_005b8823` draws to pass it (a draw between the bounds unless the upper is 0,
 then for "outside" a draw in `0..=low`, or as a percentage in `0..=low + 100 − high` moved past
 the range); the new ids are kept and become the object's list, which, the object not being

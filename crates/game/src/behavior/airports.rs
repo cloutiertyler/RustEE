@@ -594,7 +594,9 @@ impl World<'_> {
     /// transformation holds what the airplane last showed in flight, or, at rest since it was
     /// made, the ground's pitch and roll at its point along the yaw it was made with
     /// (`CreateUnitAtTile` 0061ed60, `dbobjects` `tilts_with_terrain_pitch` set on every unit
-    /// class 3 class; [`World::ground_tilt`]): Idle leaves both.
+    /// class 3 class; [`World::ground_tilt`]): Idle leaves both. A scenario's has the axes its
+    /// file gives it (`crate::file_axes`), whose sines and cosines are no table's: its first
+    /// point is theirs too.
     pub(super) fn takeoff_ahead(&mut self, index: u32) {
         let unit = self.units()[crate::map::index(index)];
         // At rest since it was made, it stands as `CreateUnitAtTile` tilted it.
@@ -605,7 +607,10 @@ impl World<'_> {
         } else {
             crate::flight::shown_attitude(&unit, class)
         };
-        let rows = crate::models::oriented(unit.yaw, pitch, roll, [unit.x, unit.y, unit.z]);
+        let made_of = crate::models::oriented(unit.yaw, pitch, roll, [unit.x, unit.y, unit.z]);
+        // One the scenario editor turned stands by its file's own axes until its first step.
+        let filed = unit.file_rows();
+        let rows = filed.unwrap_or(made_of);
         let (forward_x, forward_y) = (rows[1], rows[5]);
         // GETransformation's point product: 3 or 7 times the forward column plus the position,
         // summed on the stack and stored.
@@ -626,8 +631,17 @@ impl World<'_> {
         // roll leans (`ConvertToOrientation`, `lle` 10046adc).
         let nose = rts_engine::trig::arc_cos(-rows[9]) - crate::scalar::HALF_PI;
         let flier = self.unit_mut(index);
-        flier.yaw = crate::scalar::atan2(rows[4], rows[0]);
+        let read = crate::scalar::atan2(rows[4], rows[0]);
         flier.attitude.pitch = nose.store();
+        // Written over whatever it kept (005fa4ac): a scenario's airplane, whose record keeps 0
+        // however it stands, starts its run from the way it stands. The transformation stays, so
+        // one that stands by its file's axes keeps them, with the yaw they are known by, and the
+        // orientation apart from it.
+        if filed.is_some() {
+            flier.kept_yaw = Some(read);
+        } else {
+            (flier.yaw, flier.kept_yaw) = (read, None);
+        }
         let bound = self.pick_takeoff(index);
         if let Some(aim) = self.takeoff_aim(&bound) {
             path.straight(self, &unit, ([climb.0, climb.1, climb_height], aim), true);
@@ -2173,9 +2187,12 @@ mod tests {
                 let flier = world.unit_mut(index);
                 (flier.yaw, flier.speed, flier.yaw_rate) = (0.7, 0.0, 0.0);
                 (flier.attitude.pitch, flier.held_tilt) = (0.0, tilt);
+                // An orientation kept apart, as a scenario's record gives it, is written over.
+                flier.kept_yaw = Some(0.0);
                 flier.goal = Goal { target: Target::location(9, 9), player: false, attempts: 0 };
                 world.takeoff_ahead(index);
                 let unit = world.unit(plane).unwrap();
+                assert_eq!(unit.kept_yaw, None, "{tilt:?}: one orientation");
                 let (pitch, roll) = tilt.unwrap_or((0.0, 0.0));
                 let (sy, cy) = 0.7f32.sin_cos();
                 let (sp, sr, cr) = (pitch.sin(), roll.sin(), roll.cos());
@@ -2189,6 +2206,40 @@ mod tests {
                 }
             });
         }
+    }
+
+    /// An airplane that stands by the axes of its file takes off along them (005fa38d reads the
+    /// transformation), not along those the tables make of its yaw: the points are 3 and 7 times
+    /// the file's forward column out. It keeps the orientation read back from them apart, for its
+    /// first step, which writes the transformation and forgets the file's.
+    #[test]
+    fn a_takeoff_runs_along_the_files_axes() {
+        with_airfield(|world| {
+            let plane = spawn_circling(world, (6.5, 6.5));
+            let index = world.index_of(plane).unwrap();
+            let flier = world.unit_mut(index);
+            (flier.yaw, flier.speed, flier.yaw_rate) = (0.7, 0.0, 0.0);
+            (flier.attitude.pitch, flier.kept_yaw) = (0.0, Some(0.0));
+            flier.goal = Goal { target: Target::location(9, 9), player: false, attempts: 0 };
+            // A turn of 0.75, which the yaw it is known by is not.
+            let (sine, cosine) = 0.75f32.sin_cos();
+            let mut matrix = [0.0f32; 16];
+            (matrix[0], matrix[1], matrix[4], matrix[5]) = (cosine, -sine, sine, cosine);
+            (matrix[10], matrix[15]) = (1.0, 1.0);
+            world.keep_file_axes(index, &matrix);
+            assert!(world.unit(plane).unwrap().file_rows().is_some(), "by the file's");
+            world.takeoff_ahead(index);
+            let unit = *world.unit(plane).unwrap();
+            let (x, y) = unit.waypoint_points[0];
+            assert_eq!((x, y), (6.5 + 3.0 * -sine, 6.5 + 3.0 * cosine), "three tiles along them");
+            let kept = unit.kept_yaw.expect("apart");
+            assert!((kept - 0.75).abs() < 2.0e-3, "read back from them");
+            assert!(unit.file_rows().is_some(), "still as the file has it");
+            world.fly_step(index);
+            let flown = world.unit(plane).unwrap();
+            assert_eq!((flown.kept_yaw, flown.file_axes), (None, None), "its step's own");
+            assert!((flown.yaw - 0.75).abs() < 0.2, "from the way it stood");
+        });
     }
 
     /// An exploration launched from an airport is at the map's corner until its airplane takes

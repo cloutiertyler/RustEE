@@ -146,6 +146,23 @@ pub(crate) fn recorded_count(maximum: u32, ratio: f32) -> Option<u32> {
     counted.then_some(count)
 }
 
+/// A record's `ratio` of the hit points last seen (`+0x29c`), `None` for no number or one below 0.
+/// It may well be above 1, and the original counts it like any other (005e5e7a): the editor never
+/// updates a unit, so one placed with more hit points than its class has by the save keeps them
+/// here. Such a unit takes itself for hit at its first update (TakingLightDamage 5000). In The
+/// Peloponnesian War a computer player's men of 65 hit points were last seen at 111, so they flee,
+/// find nothing to flee from and go idle again, behind the women in the list its farms are given
+/// out by.
+pub(crate) fn recorded_seen(maximum: u32, ratio: f32) -> Option<u32> {
+    if !ratio.is_finite() || ratio < 0.0 {
+        return None;
+    }
+    let seen = loaded_ratio(maximum, ratio);
+    assert!(ratio == 0.0 || seen >= 1 || ratio > 1.0, "a share leaves something");
+    assert!(ratio > 1.0 || seen <= maximum.max(1), "a share is within the maximum");
+    Some(seen)
+}
+
 impl World<'_> {
     /// A priest's mana countdown for one update (`EEUCBasicPriest::UpdateUnit` 00600664, after
     /// the hit points' regeneration): the tick's milliseconds come off it, and once it is below 1
@@ -254,7 +271,7 @@ impl World<'_> {
                     };
                     let seen = f32::from_bits(saved.words_210[ComplexUnit::SEEN_AT]);
                     let seen = resaved(class.hit_points, seen);
-                    if let Some(seen) = recorded_count(class.hit_points, seen) {
+                    if let Some(seen) = recorded_seen(class.hit_points, seen) {
                         unit.seen_hit_points = seen;
                     }
                     let flight = f32::from_bits(saved.words_210[ComplexUnit::FLIGHT_AT]);

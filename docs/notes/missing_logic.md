@@ -7,7 +7,7 @@ where it does not yet. It lists what we know of. It is not a plan, and it promis
 ## How the count is made
 
 A tool of ours compares the port with the base game's decompiled code one function at a time, each
-weighted by its length. On 2026-12-25 it counts 99.93% of the lines as ported, with two functions
+weighted by its length. On 2026-12-25 it counts 99.98% of the lines as ported, with one function
 marked partial. Two things to know before trusting that number:
 
 - The count is by function. A function counts as ported once its work is done in Rust and somebody
@@ -21,15 +21,7 @@ marked partial. Two things to know before trusting that number:
 An address such as 00537fe5 is where the function starts in the original's `Empire Earth.exe`, and
 one after `lle:` is in its `Low-Level Engine.dll`.
 
-## The two functions ported in part
-
-**Changed game files are not noticed in a LAN game (00537fe5).** At start-up the original adds up the
-bytes of its engine files, loose databases, unit scripts and models. Players whose sums differ cannot
-join each other. RustEE sends the sum the ordinary 1.13 or NeoEE files give, whatever files it was
-given, and refuses anyone whose sum is another. So a RustEE player with modified files is let in, and
-the game may then go out of step. A player would notice only then. To guard against it, the LAN
-screen shows a short number made from the files, which RustEE players can compare before they start
-(`notes/network_transport.md` 6).
+## The one function ported in part
 
 **The host's update rate is fixed (004c2536).** The original's host measures the computers in the game
 and settles on a good machine at about 44 updates a second. A game RustEE hosts always runs at 20, each
@@ -43,21 +35,17 @@ These are inside functions that count as ported.
 
 ### In the game's rules
 
-These can put a game shared with the original out of step. The scenarios are the ones to expect; the two
-after them are rare. There may be others: long games played against the original still find one now and
+These can put a game shared with the original out of step. The scenario is the one to expect; the
+others are rare. There may be others: long games played against the original still find one now and
 then.
 
-**Some scenarios.** On 2026-12-25 we played the first 2,000 ticks (100 seconds at the usual speed) of the 37
-campaign scenarios and 17 others in NeoEE and in RustEE, with nobody giving orders, and compared the two
-after every tick. 40 of the 54 agree to the end. Two of our own test maps gave no result. These 12 campaign
-scenarios part before the end, so for now a LAN game on one of them with the original will too:
+**One campaign scenario.** On 2026-12-26 we compared the first 2,000 ticks (100 seconds at the usual speed) of
+the 37 campaign scenarios and 17 others in NeoEE and in RustEE after every tick, with nobody giving orders.
+51 of the 54 agree to the end, and two of our own test maps gave no result. We Band of Brothers parts after
+about a minute, so a LAN game on it with the original will too. The version published on 2026-12-25 parts in
+eleven more.
 
-- in the first seconds: We Band of Brothers, The Red Baron, Supply and Demand, The Return of Young William,
-  Preparations for Invasion, Warriors from the Sea;
-- later: Cavalry of the Sky, The Peloponnesian War, Jewel in the East, The Rise of Athens, The Trojan War,
-  A Bad Case of Déjà Vu.
-
-Played alone they work, though not in every detail as in the original. That a scenario agrees for 2,000
+Played alone it works, though not in every detail as in the original. That a scenario agrees for 2,000
 ticks does not show that it does for a whole game, or with several people in it. Random maps have been
 compared for much longer.
 
@@ -80,6 +68,15 @@ it out of its town, or, for a computer player, out of the count of its class (00
 its gatherers (0048a857). The original's counts there stay one higher from then on. RustEE takes it out of
 all three. It needs a unit that was left with none by a priest or a prophet and is then deleted as
 stranded, which should hardly ever happen.
+
+**Changed game files are warned about, not refused (00537fe5), on purpose.** At start-up the original adds
+up the bytes of its engine files, loose databases, unit scripts and models, and players whose sums differ
+cannot join each other. RustEE sends the sum of ordinary NeoEE files, whatever files it was given, and
+refuses anyone whose sum is another. When the player's own files are not copies it knows, or are from an
+edition with which a game would go differently than with NeoEE's, it tells that player so in the room's
+chat, once, and lets them play. The others in the room are not told. A game with such files may go out of
+step. The LAN screen also shows a short number made from the files, which RustEE players can compare
+before they start (`notes/network_transport.md` 6).
 
 RustEE's lists also have limits where the original's grow. They are set far above what recorded games
 needed, and most stop the game with a message when full, so that it does not play on wrongly

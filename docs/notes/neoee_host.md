@@ -1526,8 +1526,10 @@ numbers tell them apart (`fingerprint`, `fingerprint_shown`, `crates/app/build.r
 - **Build**: FNV-1a over the manifests and Rust source of the crates a network game depends on,
   line endings aside, so one commit has one number on a Mac and on Windows. It changes with any
   line of those crates, also one that changes no game.
-- **Data**: the same over the user's databases, civilizations, unit AI scripts, models and random
-  map scripts, read on a thread of its own.
+- **Data**: the same over the user's files that decide a game: the databases a world is made
+  from, the civilizations, unit AI scripts, models and random map scripts
+  (`world_builder::rule_files`), read on a thread of its own. The same reading finds files that are no
+  copy we know (`known_files`), which the room's chat tells that person (`notes/network_transport.md` 6).
 
 The program prints both as it starts, and the LAN screen shows them at its foot, on the list and
 in the room. **Nothing is sent**: people compare them by eye.

@@ -3,7 +3,7 @@
 //! (`notes/trigger_object_effects.md` 3).
 //!
 //! 1. **The movers.** The effect's object is resolved, then its target object. The movers are
-//!    the living on the map, or airplanes in an Airport (object 66; not a carrier's), that take
+//!    the living complex units (a mine or a tree listed with them takes no target) on the map, or airplanes in an Airport (object 66; not a carrier's), that take
 //!    commands or are frozen; each is taken over (`to_area::take_over`: let go by its computer
 //!    player, unfrozen and back on its class's deletable byte), whatever its target.
 //! 2. **The deal.** Mover `i` goes with target `i mod n`, `n` the smaller count; targets past

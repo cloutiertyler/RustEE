@@ -18,8 +18,7 @@
 //! - the stance (`+0x208`) and the reload countdown (`+0x2a0`, milliseconds in the file, ticks
 //!   in the port);
 //! - flags: locked (`+0x33c`); a site's paid byte (`+0x338`, step 7); a gate's opening
-//!   (`+0x228`), and a gate's or an airplane's action (the word `FUN_005efcf0` sets, step 3),
-//!   any its script has;
+//!   (`+0x228`);
 //! - goal queue 0 behind its head (the port's `Unit::queued`, each goal as
 //!   `crate::restore_goals` reads it), and whether the head is a player's (`EEUnitGoal+0x1c`);
 //! - a head the orders could not give: a patrol, on the group `crate::restore_goals` makes
@@ -101,9 +100,6 @@ pub struct Mismatches {
     pub flight: u32,
     pub water_mode: u32,
     pub gate: u32,
-    /// Gates and airplanes in another action than their record's, an airplane only while it
-    /// holds no goal (one whose order resumes takes the order's action).
-    pub action: u32,
     pub stance: u32,
     pub reload: u32,
     pub ammunition: u32,
@@ -138,7 +134,6 @@ impl Mismatches {
             self.flight,
             self.water_mode,
             self.gate,
-            self.action,
             self.stance,
             self.reload,
             self.ammunition,
@@ -154,7 +149,7 @@ impl Mismatches {
         ];
         let total = counts.iter().sum::<u32>();
         assert!(counts.iter().all(|c| *c <= self.compared), "a field per unit at most");
-        assert!(total <= 23 * self.compared, "each field once a unit");
+        assert!(total <= 22 * self.compared, "each field once a unit");
         total
     }
 }
@@ -409,7 +404,6 @@ struct Expected {
     flight: Option<u32>,
     water_mode: Option<u8>,
     gate: Option<f32>,
-    action: Option<u16>,
     stance: Option<Option<u8>>,
     reload: i32,
     ammunition: u32,
@@ -450,7 +444,6 @@ fn expected(world: &World<'_>, unit: &Unit, saved: &ComplexUnit<'_>) -> Expected
         flight,
         water_mode: mode.filter(|_| water),
         gate: gate_of(world, unit, saved),
-        action: action_of(world, unit, saved),
         stance: stance_of(world, unit, saved.motion.word_c),
         // The timer and the rounds are kept as the file has them (`EEComplexUnit::Restore`
         // reads both words whole; `crate::ammunition`).
@@ -521,29 +514,6 @@ fn gate_of(world: &World<'_>, unit: &Unit, saved: &ComplexUnit<'_>) -> Option<f3
     Some(held)
 }
 
-/// The action (`+0x1dc`) a gate or an airplane takes back from its record: any its script has,
-/// as `EEComplexUnit::Restore` (005e191d) puts the saved word back for every unit, whatever
-/// the unit's first action was (`crate::behavior::World::initial_action`: Closed or Idle for a
-/// gate's parts, Circle or Idle for an airplane). So a gate dying keeps Generic Death's action
-/// (save 15 holds one) and an airplane its circling, landing or idling. Other units' actions
-/// come from the orders their goals resume (`resume_head`). `None` for any other unit, and for
-/// an action the script lacks, which keeps the one the load gave **[port: the original would
-/// run a missing action as none]**.
-fn action_of(world: &World<'_>, unit: &Unit, saved: &ComplexUnit<'_>) -> Option<u16> {
-    let kind = world.class_of(unit).unit_class;
-    let gate = kind == crate::behavior::gates::GATE_CLASS;
-    let airplane = crate::physics::model(kind) == crate::physics::Model::Airplane;
-    if !gate && !airplane {
-        return None;
-    }
-    let action = u16::try_from(saved.word_1dc_before)
-        .ok()
-        .filter(|action| world.table(unit).is_some_and(|t| t.action(*action).is_some()));
-    assert!(action.is_none_or(|a| a != 0), "a script's action has an id");
-    assert!(!(gate && airplane), "a gate does not fly");
-    action
-}
-
 /// The marks a record gives every unit back as they were: frozen (`+0x33b`), where it stood as
 /// a trigger took it off the map (step 8's two floats), its computer player's hold (`+0x341`,
 /// step 8's flag after them, `SetFlag341_005553de`) and an eagle's startle (`+0x344`, step
@@ -600,14 +570,6 @@ fn restore_unit(
         next.gate_open = open;
     }
     let failed = queue_fails(world, saved, groups);
-    // One whose goals failed stays in Idle.
-    if let Some(action) = want.action.filter(|_| !failed) {
-        next.action = action;
-        let physics = saved.words_210[ComplexUnit::PHYSICS_AT];
-        let building = crate::units::is_building(world.class_of(&unit));
-        next.physics =
-            crate::behavior::Physics::of_living(physics, building).unwrap_or(next.physics);
-    }
     queued.count = 0;
     let dropped = if failed {
         0
@@ -672,6 +634,10 @@ fn restore_unit(
             // A unit no script drives (a missile under way) keeps its heading too.
             world.restore_heading(index, saved);
         }
+        if world.tick() == 0 && !unit.held {
+            // A scenario's flier or sea animal starts from the orientation its record keeps.
+            world.restore_orientation(index, saved);
+        }
         world.restore_motion(index, saved);
         world.restore_tilt(index, saved);
         world.restore_hover(index, saved);
@@ -696,8 +662,8 @@ fn restore_unit(
     assert!(placed.queued.is_empty() || placed.goal.is_some(), "nothing waits behind no head");
 }
 
-/// Gives a scripted unit left without a goal by the orders the head its record names, when that
-/// is one no order makes (`crate::original` gives the rest): a patrol on its restored group,
+/// Gives a scripted unit held off the map, which takes no order, the head its record names: a
+/// passenger's as it is (`resume_aboard`), another's when it is a patrol on its restored group,
 /// which becomes current as a patrol goal does (`World::activate_patrol`), a cast
 /// (`World::order_cast_goal`), or a build. A Construct order puts its site in the citizen's
 /// build queue and sends it Idle to take it up later (`World::order_construct`), which loses the
@@ -1336,8 +1302,6 @@ fn compare(
     found.water_mode += u32::from(want.water_mode.is_some_and(|m| m != unit.water_mode));
     found.gate +=
         u32::from(want.gate.is_some_and(|open| open.to_bits() != unit.gate_open.to_bits()));
-    let ordered = unit.goal.is_some() && want.gate.is_none();
-    found.action += u32::from(want.action.is_some_and(|a| a != unit.action && !ordered && !failed));
     found.stance += u32::from(want.stance.is_some_and(|s| s != unit.stance));
     found.reload += u32::from(want.reload != unit.reload_milliseconds);
     found.ammunition += u32::from(want.ammunition != unit.ammunition);
@@ -1419,7 +1383,7 @@ mod tests {
     /// Checks that a gate takes back whatever action its record holds when its script has it
     /// (`EEComplexUnit::Restore` restores `+0x1dc` for every unit): one of the gate's four, and
     /// Generic Death's Dying, which the game's gate script includes; an action the script
-    /// lacks gives none.
+    /// lacks leaves it in its own.
     #[test]
     fn a_gate_takes_back_any_action_its_script_has() {
         let death = b" Dying { DyingAnimationFinished true(Closed) } ";
@@ -1432,10 +1396,10 @@ mod tests {
             let unit = world.units()[crate::map::index(head)];
             let mut saved = ComplexUnit::blank();
             for (word, want) in
-                [(u32::from(gate::OPENING), Some(gate::OPENING)), (6000, Some(dying)), (6100, None)]
+                [(u32::from(gate::OPENING), gate::OPENING), (6000, dying), (6100, unit.action)]
             {
                 saved.word_1dc_before = word;
-                let action = super::action_of(world, &unit, &saved);
+                let action = world.state_of(&unit, &saved).action;
                 assert_eq!(action, want, "word {word}");
             }
         });
@@ -1481,24 +1445,21 @@ mod tests {
         }
     }
 
-    /// Checks that an airplane takes back the action its record holds when its script has it,
-    /// whatever its first action, and that a unit neither a gate nor an airplane takes
-    /// none from its record: its goal's order gives it.
+    /// An airplane takes back the action its record holds when its script has it, whatever its
+    /// first action, and keeps its own for one the script lacks.
     #[test]
     fn an_airplane_takes_back_its_saved_action() {
         use crate::behavior::aircraft::flight;
         crate::behavior::aircraft::tests::with_airfield(|world| {
             let plane = world.spawn(1, 5, 2.5, 8.5, None).unwrap();
-            let fighter = world.spawn(1, 1, 4.5, 8.5, None).unwrap();
             let plane = world.units()[crate::map::index(world.index_of(plane).unwrap())];
-            let fighter = world.units()[crate::map::index(world.index_of(fighter).unwrap())];
             assert_eq!(plane.action, world.initial_action(&plane), "in its first action");
+            assert_ne!(plane.action, flight::HOLDING_PATTERN);
             let mut saved = ComplexUnit::blank();
             saved.word_1dc_before = u32::from(flight::HOLDING_PATTERN);
-            assert_eq!(super::action_of(world, &plane, &saved), Some(flight::HOLDING_PATTERN));
-            assert_eq!(super::action_of(world, &fighter, &saved), None, "not an airplane");
+            assert_eq!(world.state_of(&plane, &saved).action, flight::HOLDING_PATTERN);
             saved.word_1dc_before = 6100;
-            assert_eq!(super::action_of(world, &plane, &saved), None, "not in its script");
+            assert_eq!(world.state_of(&plane, &saved).action, plane.action, "not in its script");
         });
     }
     /// Checks that a record's `+0x341` (step 8's flag after its two floats, the computer

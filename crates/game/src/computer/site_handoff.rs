@@ -211,7 +211,7 @@ fn refile(computer: &mut Computer, world: &World<'_>, lost: Lost) {
     if class_epoch(world, class).is_none() {
         return;
     }
-    computer.file(0, Request { class, count: 1, building: true, spot });
+    computer.file(0, Request { class, count: 1, building: true, spot, list: 0 });
     assert!(usize::from(computer.request_count) <= super::REQUESTS_MAX, "a bounded list");
     assert_eq!(computer.requests[0].class, class, "filed at the front");
 }

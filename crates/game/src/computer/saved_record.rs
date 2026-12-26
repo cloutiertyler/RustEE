@@ -538,6 +538,7 @@ impl Computers<'_> {
         let mut difficulty = self.base_difficulty;
         let mut direct = super::variables::Direct::default();
         world.ai_variables.apply(slot, (&mut attributes, self.base), &mut difficulty, &mut direct);
+        world.ai_variables.apply_record(slot, &mut attributes);
         let game = i32::try_from(super::variables::slot(self.base_difficulty)).expect("0 to 2");
         let favorites = world.favorites(slot);
         let favorite = |at: usize| favorites[at].map_or(FAVORITES_AT_FIRST[at], u32::from);
@@ -788,9 +789,7 @@ impl Computer {
     ) -> Result<(), scenario::Error> {
         use scenario::computer_fields::{ClassEntry, Spot};
         let requests = &self.requests[..usize::from(self.request_count)];
-        let epoch_of = |request: &&super::Request| {
-            super::build::class_epoch(world, request.class).unwrap_or(0)
-        };
+        let epoch_of = |request: &&super::Request| request.queue(world).unwrap_or(0);
         for (epoch, (places, classes)) in
             (0u8..).zip(civilization.places.iter_mut().zip(civilization.classes.iter_mut()))
         {

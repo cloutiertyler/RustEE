@@ -175,6 +175,7 @@
 //! - `kinds`: the classes' kind masks and the selection's, which the mouse steers by.
 //! - `frustum`: the selection box's frustum: the planes through the eye and the box's sides,
 //!   and a unit's model tested against them.
+//! - `known_files`: whether the user's game files are copies RustEE knows, for the LAN screen.
 //! - `lan_saves`: a LAN game on a random map saved with what it was started from, to be resumed.
 //! - `lasso`: the original's mouse selection rules: a click's modifiers, the box's and the
 //!   double click's picks, and the 63 the selection message carries.
@@ -420,6 +421,7 @@ mod interface_statistics;
 mod kept_options;
 mod key_repeat;
 mod kinds;
+mod known_files;
 mod lan_saves;
 mod lasso;
 mod late_models;

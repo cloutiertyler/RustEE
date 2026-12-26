@@ -1780,6 +1780,46 @@ mod tests {
         }
     }
 
+    /// A resource listed among the movers takes no target from them (005b1f5b asks each for its
+    /// complex part, `+0x30`): Young William's first trigger orders eight citizens and the two
+    /// Stone Mines beside them to three mines. Here the tree listed first would leave the second
+    /// fighter the first target.
+    #[test]
+    fn a_resource_among_the_movers_takes_no_target() {
+        let mut parts = Parts::new(0);
+        let mut fixture = Fixture::new();
+        let mut world = fixture.world(3);
+        let tree = world.spawn(0, 3, 6.5, 6.5, None).unwrap();
+        let [first, second] =
+            [(3.5, 5.5), (6.5, 4.5)].map(|(x, y)| world.spawn(1, 1, x, y, None).unwrap());
+        let halls = [(8.5, 6.5), (4.5, 9.5)].map(|(x, y)| world.spawn(1, 4, x, y, None).unwrap());
+        assert!(!world.made_complex(3), "a tree is a simple object");
+        let members = [tree, first, second, halls[0], halls[1]];
+        parts.members[..5].copy_from_slice(&members);
+        for (first, count) in [(0, 3), (3, 2)] {
+            let members = Span { first, count };
+            parts.objects.push(Object { frozen: true, members, ..Object::default() });
+        }
+        let mut triggers = parts.triggers();
+        triggers.members_used = 5;
+        let effect = Effect {
+            category: 1,
+            kind: 5,
+            object: 1,
+            toward_object: 2,
+            order: 2,
+            ..Effect::default()
+        };
+        triggers.order_toward(&effect, &mut world);
+        let bound = |id| match world.unit(id).unwrap().order {
+            crate::units::Order::Move { goal } => (u32::from(goal.0), u32::from(goal.1)),
+            ref other => panic!("walking: {other:?}"),
+        };
+        let tile = |id| world.anchor_tile(world.unit(id).unwrap());
+        assert_eq!(bound(first), tile(halls[0]), "the first with the first");
+        assert_eq!(bound(second), tile(halls[1]), "the second with the second");
+    }
+
     /// Both orders of an object take over whom they order (005b3564..005b35b5, 005b1f5b): a
     /// computer player's fighter leaves its attack group and the personnel (slot 19, 004301cd)
     /// and is held until it is idle again; a unit that takes no command and is not frozen, as an
@@ -2159,6 +2199,32 @@ mod tests {
         triggers.name_class(1, 2, 1);
         triggers.restore(&saved[..length]).unwrap();
         assert_eq!(triggers.class_names(), before, "as saved");
+    }
+
+    /// Set Object Name on an object whose fixed list holds only a unit that is gone names nothing
+    /// and draws nothing: `Resolve` (005b5cae) erases only from a list it has just made, so the
+    /// list is not empty. The start of Band of Brothers has one.
+    #[test]
+    fn naming_the_dead_draws_no_class() {
+        let mut parts = Parts::new(0);
+        parts.conditions.push(Condition { kind: 0, ..Condition::default() });
+        let mut fixture = Fixture::new();
+        fixture.players = 3;
+        let mut world = fixture.world(5);
+        world.spawn(1, 1, 3.5, 3.5, None).unwrap();
+        parts.members[0] = 0x0100_0fff;
+        assert!(world.unit(parts.members[0]).is_none(), "gone");
+        let members = Span { first: 0, count: 1 };
+        parts.objects.push(Object { owner_players: 7, frozen: true, members, ..Object::default() });
+        parts.effects.push(Effect { category: 1, kind: 10, object: 1, ..Effect::default() });
+        parts.trigger(&[(false, Link::End, 1)], &[(0, Link::End, 1)]);
+        let mut triggers = parts.triggers();
+        triggers.members_used = 1;
+        let effect = triggers.storage.effects[1];
+        let before = world.random_state();
+        triggers.rename((1, &effect), &mut world);
+        assert_eq!(world.random_state(), before, "no class drawn");
+        assert!(triggers.class_names().is_empty(), "nothing named");
     }
 
     /// Effects that change what a saved game does not hold are kept as copies
@@ -4096,6 +4162,96 @@ mod tests {
         assert!(held.frozen && held.members.count == 2, "the object holds what it made");
         triggers.create(&effect, &mut world);
         assert_eq!(world.units().iter().filter(|u| u.alive).count(), 4, "two more");
+    }
+
+    /// A priest a trigger creates has its full mana at once (005acd49), so it converts before its
+    /// first regeneration; one trained has none. The object's own mana test then sets another.
+    #[test]
+    fn a_created_priest_has_its_full_mana() {
+        for (test, want) in [(0, 100), (1, 30)] {
+            let mut fixture = Fixture::new();
+            (fixture.classes[1].unit_class, fixture.classes[1].mana_maximum) = (13, 100);
+            let mut world = fixture.world(3);
+            let trained = world.spawn_made(1, 1, (4.5, 4.5)).unwrap();
+            assert_eq!(world.unit(trained).unwrap().mana, 0, "made without any");
+            let mut parts = Parts::new(0);
+            parts.areas.push(Area { x_min: 5, y_min: 4, x_max: 7, y_max: 6, ..Area::default() });
+            parts.objects.push(Object {
+                owner_players: 7,
+                unit_type: 1,
+                count_min: 1,
+                count_max: 1,
+                area_test: 1,
+                area: 2,
+                attribute_test: test,
+                attribute: 14,
+                attribute_low: 30,
+                attribute_high: 30,
+                ..Object::default()
+            });
+            let effect = Effect { category: 1, kind: 0, object: 1, ..Effect::default() };
+            let mut triggers = parts.triggers();
+            triggers.create(&effect, &mut world);
+            let made = world.units().iter().find(|u| u.alive && u.id != trained).unwrap();
+            assert_eq!(made.mana, want, "test {test}");
+        }
+    }
+
+    /// A flier a trigger creates (005acd49, 005ad0a5 to 005ad16c), an airplane, a helicopter or a
+    /// bird: its flight time is full, where a bird made otherwise has none, and it is level on a
+    /// hillside, turned by the original's slip: from the tile (7, 4) of a map 12 across it goes by
+    /// (6 - 7, 7 - 4), where the middle would be (6 - 7, 6 - 4). It still steers by the π and the
+    /// hill's tilt it was made with. One made at the unset point is turned by that point; a
+    /// soldier is not turned at all. (The original's arctangent is a table's, near the true one.)
+    #[test]
+    fn a_created_flier_is_fuelled_and_turned() {
+        #[allow(clippy::cast_precision_loss, reason = "a small map")]
+        let hill: fn(u32, u32) -> f32 = |x, y| (x + 2 * y) as f32 * 0.02;
+        for unit_class in [3, 7, 28, 8] {
+            for (on_map, facing) in [(true, 0.321_75f32), (false, -core::f32::consts::FRAC_PI_2)] {
+                let mut fixture = Fixture::new();
+                fixture.shape(hill);
+                fixture.classes[1].unit_class = unit_class;
+                fixture.classes[1].tilts = (true, true);
+                fixture.classes[1].flight_milliseconds = 30_000;
+                let mut world = fixture.world(3);
+                let plain = world.spawn_made(1, 1, (4.5, 4.5)).unwrap();
+                let plain = *world.unit(plain).unwrap();
+                let mut parts = Parts::new(0);
+                let tile = Area { x_min: 7, y_min: 4, x_max: 7, y_max: 4, ..Area::default() };
+                let unset = Area { anchor_x: -10_000, anchor_y: -10_000, ..Area::default() };
+                parts.areas.push(if on_map { tile } else { unset });
+                parts.objects.push(Object {
+                    owner_players: 7,
+                    unit_type: 1,
+                    count_min: 1,
+                    count_max: 1,
+                    area_test: 1,
+                    area: 2,
+                    ..Object::default()
+                });
+                let effect = Effect { category: 1, kind: 0, object: 1, ..Effect::default() };
+                parts.triggers().create(&effect, &mut world);
+                let made = *world.units().iter().find(|u| u.alive && u.id != plain.id).unwrap();
+                assert_eq!(made.held, !on_map, "off the map at the unset point");
+                if unit_class == 8 {
+                    assert_eq!((made.yaw, made.kept_yaw), (core::f32::consts::PI, None));
+                    assert_eq!(made.held_tilt, None, "the ground's tilt");
+                    continue;
+                }
+                let case = (unit_class, on_map);
+                assert!((made.yaw - facing).abs() < 1.0e-4, "{case:?}: {}", made.yaw);
+                assert_eq!(made.held_tilt, Some((0.0, 0.0)), "{case:?}: level");
+                assert_eq!(made.kept_yaw, Some(core::f32::consts::PI), "{case:?}: as made");
+                assert_eq!(made.flight_milliseconds, 30_000, "{case:?}: fuelled");
+                if on_map {
+                    let pitch = plain.attitude.pitch;
+                    assert!(pitch != 0.0 && made.attitude.pitch == pitch, "{case:?}: as made");
+                    let before = if unit_class == 28 { 0 } else { 30_000 };
+                    assert_eq!(plain.flight_milliseconds, before, "{case:?}: made otherwise");
+                }
+            }
+        }
     }
 
     /// A ship made on a tile stands on its corner, for the ships' own slot 12 (00607173) adds no

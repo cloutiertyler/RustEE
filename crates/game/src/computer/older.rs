@@ -262,8 +262,9 @@ mod tests {
             Roster { citizen: 2, town_center: 4, house: None, barracks: None, soldiers: [None; 4] };
         let computers = Computers::new(&world, 1 << 1, &attributes, roster, Difficulty::Medium);
         let mut player = computers.computer(&world, 1);
-        player.requests[0] = Request { class: 4, count: 1, building: true, spot: (3, 5) };
-        player.requests[1] = Request { class: 2, count: 250, building: false, spot: (0, 7) };
+        player.requests[0] = Request { class: 4, count: 1, building: true, spot: (3, 5), list: 0 };
+        player.requests[1] =
+            Request { class: 2, count: 250, building: false, spot: (0, 7), list: 0 };
         player.request_count = 2;
         let mut kept = State { started: true, cursor: 1, next_ms: 400, ..State::default() };
         kept.players[1] = Some(player);

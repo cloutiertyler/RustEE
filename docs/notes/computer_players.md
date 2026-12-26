@@ -926,7 +926,13 @@ units nobody set to work, list `t` those gathering resource `t` (list 1 is never
 of unit class 6 (citizens) or 22 (fishing boats) the player gains is taken out of every list
 (`FUN_0048b662`) and appended to list 0 with nothing in its build queue (`OnUnitCreated_0048b344`,
 from `EEComputerPlayer::OnUnitCreated` 0043f7cd, each time the unit goes idle, 4.2.2;
-`FUN_0048fab5` does the same for the units at hand).
+`FUN_0048fab5` does the same for the units at hand, after a load and in a scenario, from
+0048ffa8). In a new random map the player is built active and neither of those runs: list 0 comes
+from slot 50 alone, in the order the units were made. Either way it stands before the
+game's first tick, so a citizen that goes idle on that tick is already behind those that do not:
+in The Peloponnesian War the men do and the women do not, and the women get the finished Farms at
+the first assignment **[sure: the calls of 0048a4ec probed in NeoEE's own code, 2026-12-25;
+ported]**.
 `FUN_0048a4ec(unit, t)` appends only when list `t` does not hold the unit. The gather order
 moves the unit to its site's list; a dying Citizen or Female Citizen (objects 32, 480) leaves
 every list (`FUN_0048b2d5` from `CivManagerOnUnitAttacked_0046e246`, which also adds a
@@ -7829,7 +7835,7 @@ human players (vtable `+0x74`).
 | 3 | Maintain Object | `FUN_005248d4` | **does nothing** (empty function) **[sure]** |
 | 4 | Set AI Toggle | `FUN_005b16ef` | sub-toggle `+0xec` set to `+0x188` (§6.2) **[sure]** |
 | 5 | Set AI Variable | `FUN_005b0581` | attribute id `+0xe8`, values `+0x114`/`+0x118` (ints) and `+0x110` (float) written over the player's dbcpbehavior fields, one value for every difficulty **[sure]** |
-| 6 | Set Favorite Units | `FUN_005b152a` | favorite land `+0xba8` (from `+0x114`), sea `+0xbac` (`+0x118`), air `+0xbb0` (`+0x158`), each written only when the class moves (`+0x430` above 0), is no projectile (`+0x620`) and is of the type: land neither a building nor afloat, flying only as a helicopter, of unit class 5 to 8, 13, 15, 16, 23 or from 26; sea afloat with hit points; air flying, no building, with hit points. The fields are the picks' own (4.4), so the next epoch's pick replaces them, and the tech is not asked **[sure]** (`computer::favorites`) |
+| 6 | Set Favorite Units | `FUN_005b152a` | favorite land `+0xba8` (from `+0x114`), sea `+0xbac` (`+0x118`), air `+0xbb0` (`+0x158`), each written only when the class moves (`+0x430` above 0), is no projectile (`+0x620`) and is of the type: land neither a building nor afloat, flying only as a helicopter, of unit class 5 to 8, 13, 15, 16, 23 or from 26; sea afloat with an attack (`+0x510`); air flying, no building, with an attack. The fields are the picks' own (4.4), so the next epoch's pick replaces them, and the tech is not asked **[sure]** (`computer::favorites`) |
 
 ### 6.1 Set AI Variable details **[sure]**
 

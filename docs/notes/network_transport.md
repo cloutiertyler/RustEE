@@ -720,9 +720,38 @@ not looked for **[gap]**. `Data\Models\amb_rock.cem` (1,385), which an installat
 not in them, so it is the file skipped by its encrypted name **[likely]**. A database changed
 inside `data.ssa` is not noticed by the original.
 The port claims the recorded value of the copy it stands for (`original_won_join`), as host and as
-joiner, and refuses any other; it has none of those DLLs or loose files of its own to add up. So a
-person whose unpacked files differ is not refused by it **[gap]**: the LAN screen shows a number
-for them to compare by eye (`fingerprint_shown`).
+joiner, and refuses any other; it has none of those DLLs or loose files of its own to add up.
+
+**A person whose own files differ is warned and may play [port]**, by decision on 2026-12-25, where
+the original would keep that person out:
+
+- **Which files.** Those that decide a game (`world_builder::rule_files`): 23 databases, and every
+  civilization, unit AI script, model and random map script. The interface's databases and stray
+  copies do not count, neither here nor in the number the LAN screen shows (`fingerprint_shown`).
+- **What is known.** `known_files` keeps numbers alone: for each file, the FNV-1a of its name and of
+  its name and bytes, from every edition we have had: the archive as it is unpacked, 1.13's
+  and NeoEE's loose databases, and the map scripts of the first release, of 1.13 and of NeoEE. One
+  name may have several known copies. No copy in another language was at hand **[gap]**.
+- **What differs.** A known name with other bytes, or a file of a known name missing (but not a map
+  script: the editions have different ones, and the room tells who lacks its map). A file of an
+  unknown name says nothing, so a civilization or a map of one's own does not warn.
+- **What is said**, once a visit to the LAN screen, as a line of the room's chat on that person's
+  screen alone, to a host as the room opens and to a joiner once seated: that some files differ from
+  the copies RustEE knows, of which kinds, that a game with others may go out of step, and
+  that everybody's data number should be the same. It does not say the files were changed,
+  because an edition we have not seen would be told the same.
+- **Another edition.** Every LAN room of the port plays as NeoEE: host and joiner both claim its version
+  and content (`crates/app/src/won/lan.rs`, `crates/app/src/won/game.rs`). So each can tell
+  from its own files, with nothing sent, whether a game with them goes as with NeoEE's, and a person
+  whose known copy does not is told that in the same line. Of the copies at hand those are 1.13's
+  `dbstartingresources`, whose "Tournament - Defensive" and "Standard - Low" give other amounts, and the
+  first release's scripts for medium, huge and gigantic Plains (compared byte for byte, 2026-12-25).
+- **Other bytes, the same game.** The archive's `dbworld`, `dbstartingresources` and
+  `dbgamevariant`, and 1.13's `dbworld`, differ from NeoEE's only in what the port supplies itself: the
+  population limit's range (row 26), the most wonders (row 77), the citizens a room starts its slots
+  with (row 48, which the room then sends), and the presets and variants NeoEE adds. Nobody is warned
+  of those, though the data numbers of two such people differ **[from the code and the tables; not
+  played]**.
 
 ## 7. Keepalives, timeouts and disconnects
 

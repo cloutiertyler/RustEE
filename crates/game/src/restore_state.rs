@@ -37,7 +37,7 @@ use scenario::players_fields::{self as fields, ComplexUnit, GoalFields};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct State {
     /// The action and the physics action (`+0x264`).
-    action: u16,
+    pub(crate) action: u16,
     physics: Physics,
     speed: u32,
     yaw_rate: u32,
@@ -340,13 +340,25 @@ pub(crate) fn parts_of(saved: &ComplexUnit<'_>) -> Parts {
     parts
 }
 
+/// Whether a unit of `unit_class` keeps an orientation apart from its transformation: as a flier,
+/// and as a sea animal.
+fn keeps_orientation(unit_class: i32) -> (bool, bool) {
+    let helicopter = crate::physics::model(unit_class) == crate::physics::Model::Helicopter;
+    let flies = crate::physics::airborne(unit_class) || helicopter;
+    let swims = crate::swimming::swims(unit_class);
+    assert!(!(flies && swims), "one element");
+    (flies, swims)
+}
+
 impl World<'_> {
-    /// Whether unit `unit` goes on from its record, rather than by an order: a scripted unit on
-    /// the map of a game saved in play.
+    /// Whether unit `unit` goes on from its record: a scripted unit on the map, of a scenario and
+    /// of a game saved in play alike. The original orders nothing as it loads: `Restore` (005e191d)
+    /// reads the action, which `SetAction_005efcf0` only stores, and the physics (`+0x264`), and
+    /// `ResolveReferences` (005e6024) sets the goals.
     pub(crate) fn resumes(&self, unit: &Unit) -> bool {
-        let resumes = self.tick() > 0 && unit.action != 0 && unit.alive && !unit.held;
+        let resumes = unit.action != 0 && unit.alive && !unit.held;
         assert!(!resumes || unit.action != 0, "a script to go on with");
-        assert!(!resumes || self.tick() > 0, "a game in play");
+        assert!(!resumes || !unit.held, "on the map");
         resumes
     }
 
@@ -409,7 +421,7 @@ impl World<'_> {
             },
             contact_yaw: if contact { began.to_bits() } else { held.contact_yaw },
             contact_height: if height.is_finite() { height.to_bits() } else { 0 },
-            seen: crate::conversion::recorded_count(class.hit_points, seen)
+            seen: crate::conversion::recorded_seen(class.hit_points, seen)
                 .unwrap_or(unit.seen_hit_points),
             exit_angle: number(words[ComplexUnit::EXIT_ANGLE_AT], unit.exit_angle),
             // `ResolveReferences` does not look this one up; a 0 is taken for none **[port]**.
@@ -712,6 +724,7 @@ impl World<'_> {
         let state = self.state_of(&unit, saved);
         let state = if failed { state.idled() } else { state };
         self.restore_heading(index, saved);
+        self.restore_read_heading(index, saved);
         state.give(self.unit_mut(index));
         self.restore_flown_tilt(index, &saved.transformation);
         self.restore_begun(index, saved.motion.flag_c != 0);
@@ -721,10 +734,10 @@ impl World<'_> {
         assert!(State::held(after) == state, "every field as the record has it");
     }
 
-    /// Whether `unit` is held off the map in a game saved in play: aboard a holder, taken off by a
+    /// Whether `unit` is held off the map: aboard a holder, taken off by a
     /// trigger, or lifted. No script turns it meanwhile, but it keeps its words for its return.
     pub(crate) fn held_in_play(&self, unit: &Unit) -> bool {
-        let held = self.tick() > 0 && unit.action != 0 && unit.alive && unit.held;
+        let held = unit.action != 0 && unit.alive && unit.held;
         assert!(!held || !self.resumes(unit), "one or the other");
         assert!(!held || unit.held, "off the map");
         held
@@ -853,9 +866,7 @@ impl World<'_> {
         let matrix = &saved.transformation;
         let (x, y, height) = (matrix[3], matrix[7], matrix[11]);
         let unit_class = self.class_of(&unit).unit_class;
-        let flies = crate::physics::airborne(unit_class)
-            || crate::physics::model(unit_class) == crate::physics::Model::Helicopter;
-        let swims = crate::swimming::swims(unit_class);
+        let (flies, swims) = keeps_orientation(unit_class);
         // A walker's step starts from the heading its transformation reads back, which the
         // port gets from its yaw ([`World::held_heading`]). The yaw the port wrote beside a
         // walker's transformation (`World::save_pose`) is the one that reads back that heading;
@@ -874,6 +885,41 @@ impl World<'_> {
             next.yaw = walker.yaw;
         }
         next.yaw_rate = f32::from_bits(number(saved.orientations[0][0].to_bits(), next.yaw_rate));
+        self.restore_orientation(index, saved);
+        let next = self.unit_mut(index);
+        if height.is_finite() {
+            next.z = height;
+        }
+        let place = (x.is_finite() && y.is_finite()).then_some((x, y));
+        if place.is_some_and(|place| self.off_map_tile(index, place).is_some()) {
+            // It stands on the tile its record names, where the load placed it.
+            let (column, row) = unit.tile();
+            let narrow = |v: u32| u16::try_from(v).expect("a map's tiles");
+            let flier = self.unit_mut(index);
+            (flier.x, flier.y, flier.off_map) = (x, y, Some((narrow(column), narrow(row))));
+            // One place keeps that tile.
+            flier.kept_tile = None;
+            self.moved(index);
+        }
+        // Again, now that the tilt is the file's too.
+        self.restore_axes(index, saved);
+        let after = &self.units()[crate::map::index(index)];
+        assert!(after.yaw.is_finite() && after.yaw_rate.is_finite(), "a heading");
+        assert!(after.z.is_finite(), "a height");
+    }
+
+    /// The orientation a flier or a sea animal keeps apart from its transformation (`+0x188`,
+    /// which `EEComplexUnit::Restore` 005e191d reads in a scenario and a saved game alike). The
+    /// editor turns only the transformation and leaves this one 0, so a scenario's bird, already
+    /// in the air, flies its first step from heading 0, however it stands (Supply and Demand's
+    /// against NeoEE's own code, 2026-12-25). An airplane that takes off does not: the takeoff
+    /// reads the transformation back into this one (`World::takeoff_ahead`, 005fa4ac).
+    pub(crate) fn restore_orientation(&mut self, index: u32, saved: &ComplexUnit<'_>) {
+        let unit = self.units()[crate::map::index(index)];
+        let [yaw, ..] = saved.orientations[1];
+        let matrix = &saved.transformation;
+        let (flies, swims) = keeps_orientation(self.class_of(&unit).unit_class);
+        let next = self.unit_mut(index);
         // The orientation is the heading a flier's or a sea animal's transformation was made
         // from, and its next step starts from it (`Unit::kept_yaw`,
         // `crate::flight::kept_heading`). A walker's, a ship's and a submarine's models never
@@ -898,25 +944,9 @@ impl World<'_> {
         } else if keeps {
             next.kept_yaw = Some(yaw);
         }
-        if height.is_finite() {
-            next.z = height;
-        }
-        let place = (x.is_finite() && y.is_finite()).then_some((x, y));
-        if place.is_some_and(|place| self.off_map_tile(index, place).is_some()) {
-            // It stands on the tile its record names, where the load placed it.
-            let (column, row) = unit.tile();
-            let narrow = |v: u32| u16::try_from(v).expect("a map's tiles");
-            let flier = self.unit_mut(index);
-            (flier.x, flier.y, flier.off_map) = (x, y, Some((narrow(column), narrow(row))));
-            // One place keeps that tile.
-            flier.kept_tile = None;
-            self.moved(index);
-        }
-        // Again, now that the tilt is the file's too.
-        self.restore_axes(index, saved);
         let after = &self.units()[crate::map::index(index)];
-        assert!(after.yaw.is_finite() && after.yaw_rate.is_finite(), "a heading");
-        assert!(after.z.is_finite(), "a height");
+        assert!(after.yaw.is_finite(), "a heading");
+        assert!(after.kept_yaw.is_none_or(f32::is_finite), "an orientation");
     }
 
     /// The turning and walking a unit's record holds before the first tick (the rates `+0x17c`
@@ -1648,6 +1678,42 @@ mod tests {
         assert_eq!(unit.goal_stamp, 70);
     }
 
+    /// A scenario's units go on from their records before the first tick, no order given (005e191d
+    /// stores the action, 005e6024 the goals): one saved in Idle beside a goal stands with it until
+    /// its script leaves Idle, and one saved walking (8000) with no path to walk gives the move up
+    /// and idles, where an order would have sent both on their way.
+    #[test]
+    fn a_scenario_s_units_go_on_without_an_order() {
+        const WALKING: u16 = 8000;
+        for action in [crate::behavior::action::IDLE, WALKING] {
+            crate::behavior::tests::with_script_and(
+                1,
+                |_| {},
+                |world| {
+                    let id = world.spawn(1, 1, 5.5, 6.5, None).unwrap();
+                    let index = world.index_of(id).unwrap();
+                    assert_eq!(world.tick(), 0, "a scenario");
+                    with_goals(&[place(12.5, 6.5, 0)], &mut |mut record| {
+                        record.word_1dc_before = u32::from(action);
+                        record.words_210[ComplexUnit::PHYSICS_AT] = 3;
+                        assert!(world.resume_goal_head(index, &record, &List::EMPTY));
+                        world.restore_state(index, &record, false);
+                    });
+                    let unit = *world.unit(id).unwrap();
+                    assert_eq!((unit.action, unit.physics), (action, Physics::Stand));
+                    assert!(unit.goal.is_some(), "the record's goal");
+                    assert!(world.paths().queue().is_empty(), "no path asked for");
+                    for _ in 0..20 {
+                        world.step();
+                    }
+                    let unit = world.unit(id).unwrap();
+                    assert_eq!(unit.action, crate::behavior::action::IDLE);
+                    assert_eq!((unit.x, unit.y), (5.5, 6.5), "it went nowhere");
+                },
+            );
+        }
+    }
+
     /// A loaded attack's point is the origin until its GetDestination stores one, whether it
     /// heads the queue or waits behind the walk to it: its record holds none. A Pikeman of
     /// NeoEE's own save of a port game walked on past a comrade in its fight, too far from that
@@ -1846,6 +1912,32 @@ mod tests {
         world.restore_hover(world.index_of(walker).unwrap(), &record);
         let after = world.unit(walker).unwrap();
         assert_eq!((after.z, after.attitude.altitude), (before.z, before.attitude.altitude));
+    }
+
+    /// A scenario's flier keeps the orientation its record holds, 0 from the editor, beside the
+    /// heading its transformation shows: its next step starts there. One whose record's
+    /// orientation makes its transformation keeps nothing apart, and a walker never does.
+    #[test]
+    fn a_scenario_s_flier_starts_from_its_recorded_orientation() {
+        let mut fixture = Fixture::new();
+        fixture.classes[1].unit_class = 7;
+        let mut world = fixture.world(1);
+        let flier = world.spawn(1, 1, 5.5, 6.5, None).unwrap();
+        let walker = world.spawn(1, 2, 7.5, 6.5, None).unwrap();
+        let mut record = ComplexUnit::blank();
+        for (id, orientation, kept) in
+            [(flier, 0.0, Some(0.0)), (flier, 0.5, None), (walker, 0.0, None)]
+        {
+            let index = world.index_of(id).unwrap();
+            (world.unit_mut(index).yaw, world.unit_mut(index).kept_yaw) = (0.5, None);
+            let shown = crate::flight::kept_heading(world.unit(id).unwrap());
+            world.unit_mut(index).yaw = shown;
+            record.orientations[1] = [orientation, 0.0, 0.0];
+            world.restore_orientation(index, &record);
+            let unit = world.unit(id).unwrap();
+            assert_eq!(unit.kept_yaw, kept, "{orientation}");
+            assert!((unit.yaw - 0.5).abs() < 1.0e-3, "it stands as it stood");
+        }
     }
 
     /// A complex unit saved at no hit points is a body in its record's death action, which its

@@ -675,7 +675,8 @@ mod tests {
         let roster = Roster { citizen: 2, town_center: 4, ..Roster::default() };
         let computers = Computers::new(&world, 1 << 1, &attributes, roster, Difficulty::Medium);
         let mut computer = computers.computer(&world, 1);
-        computer.requests[0] = Request { class: 3, count: 3, building: false, spot: (0, 0) };
+        computer.requests[0] =
+            Request { class: 3, count: 3, building: false, spot: (0, 0), list: 0 };
         computer.request_count = 1;
         let mut sub = SubGroup::asking(Head::EMPTY, &[], &[3, 3]);
         (sub.expiry_ms, sub.state) = (EXPIRY_MS, GATHER);
@@ -740,7 +741,8 @@ mod tests {
         let roster = Roster { citizen: 2, town_center: 4, ..Roster::default() };
         let computers = Computers::new(&world, 1 << 1, &attributes, roster, Difficulty::Medium);
         let mut computer = computers.computer(&world, 1);
-        computer.requests[0] = Request { class: 3, count: 3, building: false, spot: (7, 0) };
+        computer.requests[0] =
+            Request { class: 3, count: 3, building: false, spot: (7, 0), list: 0 };
         (computer.request_count, computer.in_training) = (1, 3);
         let mut sub = SubGroup::asking(Head::EMPTY, &[], &[3, 3]);
         (sub.expiry_ms, sub.state, sub.home) = (EXPIRY_MS, GATHER, 7);

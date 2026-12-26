@@ -102,7 +102,7 @@ impl Triggers<'_> {
 
     /// Object kind 10 (`EESMEffect::SetObjectName_005ac64e`): an object that is frozen, tests
     /// anything or has a parent is resolved; one listing units renames, for each living one,
-    /// its class for its owner (`class_names`), and one listing none renames, for each player
+    /// its class for its owner (`class_names`), and one with an empty list renames, for each player
     /// its owner spec names (one, drawn, as effects name them), the class the object stands for
     /// (with its draw). A dynamic object with no tests keeps its last listing in the original;
     /// the port keeps none, so it names by class.
@@ -121,6 +121,19 @@ impl Triggers<'_> {
             || object.visibility_test != 0
             || object.parent != 0;
         let listed = if tested { self.resolve(effect.object, world).1 } else { 0 };
+        // A list the object keeps is not emptied of units that are gone: `Resolve` (005b5cae)
+        // erases only from a list it has just made, so one of the dead alone still names none.
+        let members = self.storage.objects[crate::map::index(effect.object)].members;
+        let kept = !object.dynamic || object.frozen;
+        if kept && members.count > 0 {
+            for at in members.range() {
+                let unit = world.unit(self.storage.members[at]).copied();
+                if let Some(unit) = unit.filter(|u| u.hit_points > 0) {
+                    self.name_class(unit.owner, unit.class, index);
+                }
+            }
+            return;
+        }
         for at in 0..listed {
             let position = self.storage.scratch[crate::map::index(at)];
             let unit = world.units()[crate::map::index(position)];
@@ -147,7 +160,9 @@ impl Triggers<'_> {
     /// living unit with no goal or idle (`+0x1f0`, its action `+0x24` 5000) that can turn (its
     /// angular speed above 0, its group's when the group keeps formation, `FUN_0054a4e7`) and
     /// faces at least a degree away from `+0x14c` degrees (compared without wrapping, as the
-    /// original subtracts) is turned to it. With `+0x190` it is set facing at once; without, it
+    /// original subtracts) is turned to it. Where it faces is read from its transformation's first
+    /// column (`UMArcTan2(+0x140, +0x130)`, 005aefab to 005aefc1, on the stack), which a pitch and
+    /// a roll together turn from its yaw. With `+0x190` it is set facing at once; without, it
     /// turns in place: its goal queue emptied (`FUN_005eae25(0)`), a location goal at its own
     /// position pushed (`FUN_00614d47(translation, 1, 1, 1, yaw, 0, 0)`: the player's,
     /// no-engage, the facing required), and PrepareToMove (8000) entered, which finds it there
@@ -170,7 +185,9 @@ impl Triggers<'_> {
             if !unit.alive || unit.hit_points == 0 || !turns || busy {
                 continue;
             }
-            if (wanted - unit.yaw).abs() < DEGREE {
+            let rows = world.placement(&unit);
+            let facing = rts_engine::trig::arc_tan2(rows[4], rows[0]);
+            if (wanted - facing).abs() < DEGREE {
                 continue;
             }
             if effect.attribute_percent {
@@ -247,4 +264,55 @@ fn turn_in_place(world: &mut World<'_>, index: u32, yaw: f32) {
     world.enter(index, action::PREPARE_TO_MOVE);
     let now = world.units()[crate::map::index(index)];
     assert!(!now.alive || now.goal.is_some() || now.action != action::PREPARE_TO_MOVE);
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::triggers::Effect;
+    use crate::triggers::to_area::tests::{on_a_slope, with_members};
+
+    /// A unit leaning both ways is compared by its first column (005aefab), not by its yaw: told
+    /// to face what that reads, to the degree, it stays as it is, and told to face the very yaw it
+    /// has it is turned to it. A unit on flat ground does the opposite.
+    #[test]
+    fn a_leaning_unit_is_compared_by_the_axis_it_shows() {
+        for leaning in [true, false] {
+            let mut fixture = on_a_slope(5);
+            fixture.classes[1].maximum_angular_velocity = 0.5;
+            if !leaning {
+                fixture.shape(|_, _| 0.0);
+            }
+            let mut world = fixture.world(3);
+            let id = world.spawn(1, 1, 5.5, 5.5, None).unwrap();
+            let yaw = 115.0 * super::DEGREE;
+            let index = world.index_of(id).unwrap();
+            world.unit_mut(index).yaw = yaw;
+            let shown = crate::exit_spot::facing_back(&world.placement(world.unit(id).unwrap()));
+            assert_eq!((shown - yaw).abs() > 2.0 * super::DEGREE, leaning, "apart: {shown}");
+            // Within half a degree of what it shows, and its own yaw.
+            for (degrees, by_axis) in [((shown / super::DEGREE).round(), true), (115.0, false)] {
+                world.unit_mut(index).yaw = yaw;
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "degrees"
+                )]
+                let attribute_value = degrees as u32;
+                let effect = Effect {
+                    category: 1,
+                    kind: 11,
+                    object: 1,
+                    attribute_value,
+                    attribute_percent: true,
+                    ..Effect::default()
+                };
+                // A hair off its yaw, so that being set to face it shows.
+                let before = yaw + 0.25 * super::DEGREE;
+                world.unit_mut(index).yaw = before;
+                with_members([id], |triggers| triggers.face(&effect, &mut world));
+                let stays = world.unit(id).unwrap().yaw == before;
+                assert_eq!(stays, by_axis || !leaning, "leaning {leaning}, by axis {by_axis}");
+            }
+        }
+    }
 }

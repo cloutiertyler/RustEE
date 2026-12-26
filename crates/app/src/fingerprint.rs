@@ -53,6 +53,12 @@ impl Fingerprint {
         self.add([0xff, 0]);
     }
 
+    /// The whole number.
+    #[cfg_attr(not(test), allow(dead_code, reason = "the build script has no use for it"))]
+    pub fn number(self) -> u64 {
+        self.0
+    }
+
     /// Short enough to read aloud: "3F2A-91C0".
     pub fn text(self) -> String {
         let folded = (self.0 >> 32) ^ (self.0 & 0xffff_ffff);

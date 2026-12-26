@@ -245,6 +245,9 @@ const LIMIT_SHARE: usize = 98;
 /// The most units one request asks for (port-only bound; the original's count is a word).
 const ASKED_COUNT_MAX: u16 = 0x7fff;
 
+/// Where a building's word keeps its queue, over its count, which is one.
+const LIST_SHIFT: u32 = 24;
+
 /// A request for units or a building, waiting until it can be paid.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Request {
@@ -256,6 +259,9 @@ struct Request {
     /// non-zero. A unit request keeps its town and area there (`RequestUnits` 0048fb70's third
     /// and fourth words), 0 for none.
     spot: (u16, u16),
+    /// The queue a building entry stands in when that is not its class's own: a file's queue, less
+    /// one, and 0 for its class's ([`Request::queue`]).
+    list: u8,
 }
 
 /// A list of no requests.
@@ -263,12 +269,22 @@ static NO_REQUESTS: [Request; REQUESTS_MAX] = [Request::NONE; REQUESTS_MAX];
 
 impl Request {
     /// An empty place of the list.
-    const NONE: Request = Request { class: 0, count: 0, building: false, spot: (0, 0) };
+    const NONE: Request = Request { class: 0, count: 0, building: false, spot: (0, 0), list: 0 };
+
+    /// The building queue it stands in, an epoch: the one a file had it in, else its class's.
+    fn queue(&self, world: &World<'_>) -> Option<u8> {
+        assert!(self.list <= crate::techs::EPOCH_COUNT, "one of the queues");
+        assert!(self.list == 0 || self.building, "only buildings keep theirs");
+        self.list.checked_sub(1).or_else(|| build::class_epoch(world, self.class))
+    }
 
     /// Its class, count and building flag as one word, for the save and the checksum.
     fn word(&self) -> u32 {
-        let word =
-            u32::from(self.class) | u32::from(self.count) << 16 | u32::from(self.building) << 31;
+        assert!(self.list == 0 || self.building && self.count <= 0xff, "a building in a queue");
+        let word = u32::from(self.class)
+            | u32::from(self.count) << 16
+            | u32::from(self.list) << LIST_SHIFT
+            | u32::from(self.building) << 31;
         assert!(self.count <= ASKED_COUNT_MAX, "fifteen bits");
         assert_eq!(word & 0xffff, u32::from(self.class), "the class first");
         word
@@ -700,13 +716,18 @@ impl Computer {
 
     /// One request from its two words.
     fn request_from_words(word: u32, spot: u32) -> Request {
+        let building = word >> 31 == 1;
+        // A building's word has its queue over its count.
+        let (most, list) = if building { (0xff, word >> LIST_SHIFT & 0x7f) } else { (0x7fff, 0) };
         let half = |shift: u32| u16::try_from(spot >> shift & 0xffff).expect("masked");
         let request = Request {
             class: u16::try_from(word & 0xffff).expect("masked"),
-            count: u16::try_from(word >> 16 & 0x7fff).expect("masked"),
-            building: word >> 31 == 1,
+            count: u16::try_from(word >> 16 & most).expect("masked"),
+            building,
             spot: (half(0), half(16)),
+            list: u8::try_from(list).expect("masked"),
         };
+        assert!(request.list <= crate::techs::EPOCH_COUNT, "a queue there is, as its reader asks");
         assert_eq!(request.word(), word, "the same word back");
         assert_eq!(request.spot_word(), spot, "the same spot back");
         request
@@ -721,7 +742,12 @@ impl Computer {
         requests: &mut [Request; REQUESTS_MAX],
     ) -> Option<u16> {
         for request in requests.get_mut(..crate::map::index(count))? {
-            *request = Self::request_from_words(next()?, next()?);
+            let (word, spot) = (next()?, next()?);
+            // A building in no queue.
+            if word >> 31 == 1 && word >> LIST_SHIFT & 0x7f > u32::from(crate::techs::EPOCH_COUNT) {
+                return None;
+            }
+            *request = Self::request_from_words(word, spot);
         }
         assert!(crate::map::index(count) <= REQUESTS_MAX, "checked");
         requests[crate::map::index(count)..].fill(Request::NONE);

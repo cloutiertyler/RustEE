@@ -44,6 +44,18 @@ fn names(graphics: &[u8]) -> Result<Vec<Names>, String> {
     Ok(names)
 }
 
+/// The model files `graphics` names, each once, in small letters and without their extension:
+/// those the table opens.
+pub fn file_names(graphics: &[u8]) -> Result<BTreeSet<String>, String> {
+    let every = names(graphics)?.into_iter().flat_map(|(base, others)| {
+        std::iter::once(base).chain(others).filter(|name| !name.is_empty())
+    });
+    let every: BTreeSet<String> = every.collect();
+    assert!(every.iter().all(|n| *n == n.to_lowercase()), "in small letters");
+    assert!(!every.contains(""), "names");
+    Ok(every)
+}
+
 /// Builds the table for the graphics `classes` draw with, reading `root/game/data/models`.
 pub fn model_table(
     root: &Path,

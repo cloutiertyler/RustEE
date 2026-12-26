@@ -2203,9 +2203,9 @@ impl<'a> World<'a> {
                 hashed = (hashed ^ u64::from(word)).wrapping_mul(0x0000_0100_0000_01b3);
             });
         }
-        // The gatherer lists of the computer players that made them alone, so a world no
+        // The gatherer lists of the computer players that have them alone, so a world no
         // computer player plays hashes as before.
-        for lists in self.gatherers.iter().filter(|g| g.built) {
+        for lists in self.gatherers.iter().filter(|g| g.built || g.len(0) > 0) {
             lists.visit(&mut |word| {
                 hashed = (hashed ^ u64::from(word)).wrapping_mul(0x0000_0100_0000_01b3);
             });

@@ -226,15 +226,27 @@ pub(crate) fn airplane_pitch(
     (z, target_z): (f32, f32),
     (distance, step): (f32, &crate::time::Step),
 ) -> (f32, f32) {
+    let stands = (sin(unit.attitude.pitch), unit.attitude.pitch_rate);
+    airplane_pitch_from(stands, turning, (z, target_z), (distance, step))
+}
+
+/// [`airplane_pitch`] from the height `up` of the forward column the airplane stands by (its
+/// file's own, `crate::file_axes`, or its pitch's sine), at the pitch rate `pitch_rate`.
+pub(crate) fn airplane_pitch_from(
+    (up, pitch_rate): (f32, f32),
+    turning: (f32, f32),
+    (z, target_z): (f32, f32),
+    (distance, step): (f32, &crate::time::Step),
+) -> (f32, f32) {
     assert!(distance >= 0.0, "a distance");
-    let up = sin(unit.attitude.pitch);
+    assert!(up.is_finite() && pitch_rate.is_finite(), "a pitch to start from");
     let current = (rts_engine::trig::arc_cos(-up) - HALF_PI).store();
     if distance <= 0.0 {
         return (current, 0.0);
     }
     let aim = crate::flight::target_pitch((target_z, z), distance);
     let (pitch, rate) = if turning.0 > 0.0 && turning.1 > 0.0 {
-        crate::flight::pitch_turn((current, unit.attitude.pitch_rate), turning, aim, step)
+        crate::flight::pitch_turn((current, pitch_rate), turning, aim, step)
     } else {
         (aim, 0.0)
     };

@@ -1010,6 +1010,9 @@ impl<'a> World<'a> {
         }
         match entered {
             action::IDLE => {
+                // It stands before anything else (`+0x264` 3), so an order the idle hook gives
+                // below keeps the stand as it prepares to move (`World::set_physics`).
+                self.unit_mut(index).physics = Physics::Stand;
                 // The idle animation and its draws come first (`EnterAction` 0061ad41).
                 self.idle_animation(index);
                 self.stop(index);

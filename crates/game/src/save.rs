@@ -29,7 +29,7 @@ use crate::unload_approach::UnloadEnds;
 use crate::world::{PLAYER_COUNT_MAX, RESEARCHED_WORDS, STOCKPILE_SLOTS, World};
 
 pub const MAGIC: [u8; 4] = *b"EESV";
-pub const VERSION: u32 = 347;
+pub const VERSION: u32 = 348;
 /// The oldest version [`load`] still reads. Version 267 added the waypoints past a unit's own
 /// (`crate::unit_paths`) after the searches, version 268 a message among the actions;
 /// version 269 the fliers' points after the long paths (`crate::flight_path`); version 270 a
@@ -156,7 +156,12 @@ pub const VERSION: u32 = 347;
 /// and a patrol group's points as a count of 16 bits, each with whether it was killed, with
 /// [`crate::unit_list::POINT_PLACES`] places for the points on the world's list, where an older
 /// save has at most 64 points a group, a bit each after them, and fewer places.
-/// The tiles explorations tried are a bit each, where an older save has a word each.
+/// The tiles explorations tried are a bit each, where an older save has a word each. Version 348
+/// says which building queue a file had a request in, over the count in its word
+/// (`crate::computer`'s `Request::list`), where an older save's stand in their types' own, and
+/// which of a computer player's numbers are its file's record's alone
+/// (`crate::computer::variables`), where an older save's are all played by, as the builds that
+/// wrote it did.
 pub const OLDEST: u32 = 266;
 /// The first version that keeps the file's saved groups.
 const LOADED_GROUPS_VERSION: u32 = 340;
@@ -7776,7 +7781,7 @@ pub(crate) mod tests {
         let world = fixture.world(1);
         let mut bytes = vec![0u8; 1 << 20];
         let length = save(&world, &mut bytes).unwrap();
-        assert_eq!((VERSION, length), (347, 332_422), "see this test's comment");
+        assert_eq!((VERSION, length), (348, 332_422), "see this test's comment");
         assert_eq!(world.unit_count, 0, "an empty world");
     }
 

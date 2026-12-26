@@ -50,6 +50,9 @@ const KEYS: u8 = 138;
 const FIRST: u8 = 1;
 const SECOND: u8 = 2;
 const THIRD: u8 = 4;
+/// Beside the slots: what a file's record holds of a building's numbers, which nothing plays by
+/// ([`Variables::put_slot`]).
+const RECORD: u8 = 8;
 
 const _: () = assert!(ATTRIBUTE_COUNT == LATER_BOUNDS as usize, "the special keys follow");
 const _: () = assert!(OVERRIDES_MAX < 256, "a count in a byte");
@@ -257,7 +260,8 @@ impl Variables {
     /// Sets `slots` of `key` for `player` to `words`, over what an earlier effect set.
     fn put(&mut self, player: u8, key: u8, (mask, words): (u8, [u32; 3])) {
         assert!(key < KEYS, "a known key");
-        assert!(mask != 0 && mask <= FIRST | SECOND | THIRD, "some slots");
+        assert!(mask & !RECORD != 0 && mask <= RECORD | 7, "some slots");
+        assert!(mask & RECORD == 0 || numbers_a_building(key), "a building's alone are kept apart");
         let at = usize::from(player);
         let count = usize::from(self.counts[at]);
         let found = self.overrides[at][..count].iter().position(|o| o.key == key);
@@ -279,7 +283,8 @@ impl Variables {
                 *slot = value;
             }
         }
-        entry.mask |= mask;
+        // An effect sets both of a building's numbers where they are played by, over the record's.
+        entry.mask = (entry.mask & !RECORD) | mask;
     }
 
     /// Sets attribute `key`'s slots from integers and a float.
@@ -396,12 +401,19 @@ impl Variables {
 
     /// Sets one slot of attribute `id` for `player` to `bits`, as its file's record has it
     /// (`super::file_tuning`); slot 0, 1 or 2 is the first, the second or the third value.
+    ///
+    /// The building types' desired numbers and caps are only kept for the record. The original
+    /// copies them from the table into the civilization manager's maps as it makes the player
+    /// (`EECPCivilizationManager` 0046bffc, called by `Initialize` 00431697), `CheckBuildingCounts`
+    /// (0046cd18) reads those maps, and `EEComputerPlayer::Load` (004321de) then writes the
+    /// player's fields and not the maps. Set AI Variable's setters write both (005b4c79).
     pub(super) fn put_slot(&mut self, player: u8, id: u8, (slot, bits): (u8, u32)) {
         assert!(usize::from(id) < ATTRIBUTE_COUNT, "an attribute");
         assert!(slot < 3 && player != 0, "a slot, and a player");
         let mut words = [0; 3];
         words[usize::from(slot)] = bits;
-        self.put(player, id, (1 << slot, words));
+        let record = if numbers_a_building(id) { RECORD } else { 0 };
+        self.put(player, id, (1 << slot | record, words));
     }
 
     /// Sets one of the fields no attribute expresses, as a file's record has it: `field` is its
@@ -440,11 +452,24 @@ impl Variables {
         if let Some(raw) = self.difficulty[at] {
             *difficulty = difficulty_of(raw);
         }
-        for entry in &self.overrides[at][..usize::from(self.counts[at])] {
+        let set = &self.overrides[at][..usize::from(self.counts[at])];
+        for entry in set.iter().filter(|entry| entry.mask & RECORD == 0) {
             apply_one(entry, attributes, direct);
         }
         assert!(at < PLAYER_COUNT_MAX, "a player slot");
         assert!(usize::from(self.counts[at]) <= OVERRIDES_MAX, "bounded");
+    }
+
+    /// Lays on `attributes`, as [`Variables::apply`] left them, the numbers `player`'s file holds
+    /// and nothing plays by: what its record is written from.
+    pub(super) fn apply_record(&self, player: u8, attributes: &mut [Attribute; ATTRIBUTE_COUNT]) {
+        let at = usize::from(player);
+        assert!(at < PLAYER_COUNT_MAX, "a player slot");
+        let set = &self.overrides[at][..usize::from(self.counts[at])];
+        for entry in set.iter().filter(|entry| entry.mask & RECORD != 0) {
+            assert!(numbers_a_building(entry.key), "a building's numbers");
+            apply_one(entry, attributes, &mut Direct::default());
+        }
     }
 
     /// Takes the attack re-timings posted: a bit per player and the time each was asked at.
@@ -497,12 +522,15 @@ impl Variables {
             for slot in 0..crate::map::index(count) {
                 let tag = next()?;
                 let (key, mask) = (tag & 0xff, tag >> 8);
-                if key >= u32::from(KEYS) || mask == 0 || mask > 7 {
+                if key >= u32::from(KEYS) || mask & 7 == 0 || mask > 15 {
                     return None;
                 }
                 let words = [next()?, next()?, next()?];
                 let key = u8::try_from(key).expect("checked");
                 let mask = u8::try_from(mask).expect("checked");
+                if mask & RECORD != 0 && !numbers_a_building(key) {
+                    return None;
+                }
                 variables.overrides[at][slot] = Override { key, mask, words };
             }
             variables.counts[at] = u8::try_from(count).expect("checked");
@@ -522,6 +550,13 @@ impl Variables {
 
 /// An attribute's three slots: two integers and a float.
 type Slots = (i32, i32, f32);
+
+/// Whether attribute `id` holds a building type's desired number and cap, and a file's record
+/// holds them (the Tower's 95 and the anti-aircraft gun's 109 are in no file).
+fn numbers_a_building(id: u8) -> bool {
+    assert!(id < KEYS, "a known key");
+    matches!(id, 30..=42 | 108)
+}
 
 /// One override on the attributes or the direct fields.
 fn apply_one(entry: &Override, attributes: &mut [Attribute; ATTRIBUTE_COUNT], direct: &mut Direct) {

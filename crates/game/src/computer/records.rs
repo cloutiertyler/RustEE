@@ -6,8 +6,9 @@
 //! `FUN_0048f885(object)` its size. A record is never erased: one whose units are all lost
 //! stays, empty, which the readers tell apart from no record at all.
 //!
-//! **Registering** (`RegisterUnit` 004905df) **[sure]**: a unit whose unit class is not a
-//! projectile's (9, 11, 12) and whose object is not the path point (0xdf). With no record of its
+//! **Registering** (`RegisterUnit` 004905df) **[sure]**: a complex unit (`+0x30`; a street lamp
+//! or a tree is none) whose unit class is not a projectile's (9, 11, 12) and whose object is not
+//! the path point (0xdf). With no record of its
 //! object, one is made holding it, and while the base is unset a unit that is not a building
 //! sets the base to its tile: the build manager's base (`+0x130 → +0x3c`, `+300`, `+0x130`,
 //! -10000 at first) is set here and nowhere else. A unit held off the map (a loaded passenger or
@@ -590,10 +591,18 @@ impl World<'_> {
         now.saturating_sub(late)
     }
 
+    /// Whether `player` is a computer player whose units are registered, as they are before a
+    /// game's first tick and from a load on ([`World::build_records`]).
+    pub(super) fn registers(&self, player: usize) -> bool {
+        assert!(player < PLAYER_COUNT_MAX, "a player slot");
+        let registers = self.records.built && self.computer_state.players[player].is_some();
+        assert!(!registers || player != 0, "the world registers nothing");
+        registers
+    }
+
     /// `RegisterAllPlayerUnits` (0048fab5): every unit of `player`'s list from its head
     /// registered, and each citizen and fishing boat with hit points alone in gatherer list 0
-    /// (`OnUnitCreated_0048b344`), once those lists are made (`Computers::gatherers_first`
-    /// lists them when it makes them).
+    /// (`OnUnitCreated_0048b344`).
     fn register_all(&mut self, player: u8) {
         // The list in batches, since registering needs the world (the list's own nodes, the
         // units' and the points', are walked by `World::owner_list`).
@@ -733,12 +742,15 @@ impl World<'_> {
     }
 
     /// Whether unit `index` is registered at all: neither a projectile's unit class nor the
-    /// path point.
+    /// path point, and not a simple object: `RegisterUnit` asks for the unit's complex part
+    /// (`+0x30`) and leaves one without (004905df). Jewel in the East gives a computer player a
+    /// street lamp before its first citizen, and its base is the citizen's tile.
     fn registered_kind(&self, index: u32) -> bool {
         let unit = self.units[crate::map::index(index)];
         let kind = self.class_of(&unit);
-        let registered =
-            !PROJECTILE_UNIT_CLASSES.contains(&kind.unit_class) && unit.class != PATH_POINT;
+        let registered = !PROJECTILE_UNIT_CLASSES.contains(&kind.unit_class)
+            && unit.class != PATH_POINT
+            && crate::units::is_complex(kind, unit.class);
         assert!(unit.class != PATH_POINT || !registered, "never the path point");
         registered
     }
@@ -1036,6 +1048,24 @@ mod tests {
             assert_eq!(computer.base, if dead { (16, 20) } else { (14, 20) }, "the first living");
             assert_eq!(computer.in_training, 2, "one off for each citizen, once");
         }
+    }
+
+    /// A simple object is never registered (`RegisterUnit` 004905df asks for the complex part), so
+    /// a computer player's street lamp, first in its list, neither has a record nor sets its base:
+    /// its first citizen does.
+    #[test]
+    fn a_simple_object_is_not_registered() {
+        let attributes = [Attribute::default(); ATTRIBUTE_COUNT];
+        let mut fixture = fixture();
+        fixture.classes[3].unit_class = 0;
+        let mut world = fixture.world(5);
+        let lamp = world.spawn(1, 3, 10.5, 20.5, None).unwrap();
+        let citizen = world.spawn(1, 2, 14.5, 20.5, None).unwrap();
+        assert_eq!(world.owner_list_ids(1).collect::<Vec<u32>>(), [lamp, citizen], "listed both");
+        computers(&world, &attributes).start(&mut world);
+        assert!(!world.record_made(1, 3) && record(&world, 3).is_empty(), "no lamps");
+        assert_eq!(record(&world, 2), [citizen]);
+        assert_eq!(world.computer_state.players[1].unwrap().base, (14, 20), "the citizen's tile");
     }
 
     /// A unit a load strands is in no record once they are built, though its body is still on

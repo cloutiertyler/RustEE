@@ -197,6 +197,8 @@ pub struct LanSession {
     clock: std::time::Instant,
     /// Whether the person was told that the system keeps the game off the network.
     refusal_told: bool,
+    /// Whether the person was told that their game files are not the known ones.
+    files_told: bool,
     /// How long this room waits for a sign of anyone before it tells its host; none once told.
     unheard: Option<std::time::Duration>,
     /// The Direct Connect tab's page.
@@ -406,6 +408,7 @@ impl LanSession {
             downloads: here.join(modals::SAVED_GAMES),
             clock: std::time::Instant::now(),
             refusal_told: false,
+            files_told: false,
             unheard: None,
             direct: direct::Page::default(),
         };
@@ -1554,6 +1557,7 @@ impl LanSession {
                 connecting.downloads.clone_from(&self.downloads);
                 self.network = Network::Connecting(Box::new(connecting));
                 self.note(START_NOTE);
+                self.tell_changed_files(crate::fingerprint_shown::warning());
             }
             Err(error) => self.back_to_list(&format!("could not join the game: {error}")),
         }
@@ -1923,7 +1927,25 @@ impl LanSession {
         self.label_buttons(host, own_ready);
         self.show_room_parts(host);
         self.tell_missing_map(super::room::refused_map(&room, &self.generators), own_ready);
+        self.tell_changed_files(crate::fingerprint_shown::warning());
         assert!(self.panel.active, "in the room");
+    }
+
+    /// Tells the person, once a visit to the screen, that their own game files are not copies
+    /// RustEE knows, or not of the edition the room plays as (`warning`, none when they are or are still being read): a line of the room's
+    /// chat that nobody else sees, and nothing is refused **[port]**. The original refuses to play
+    /// with such a copy (00537fe5, `notes/network_transport.md` 6). A joiner reads it once
+    /// seated, since a refused join shows no room.
+    fn tell_changed_files(&mut self, warning: Option<&str>) {
+        let Some(warning) = warning.filter(|_| !self.files_told) else { return };
+        if matches!(&self.network, Network::Joined { guest, .. } if guest.phase() != Phase::Seated)
+        {
+            return;
+        }
+        assert!(!warning.is_empty(), "words");
+        self.files_told = true;
+        self.note(warning);
+        assert!(!self.chat.is_empty(), "in the chat, with no box to click");
     }
 
     /// Tells the person once that the room's map type is one this computer cannot make
@@ -2420,6 +2442,35 @@ pub(crate) mod tests {
             assert!(lit(&host) > 100, "in the room: {}", lit(&host));
             assert!(host.chat.iter().all(|l| !l.contains("Build ")), "nothing sent or said");
         }
+    }
+
+    /// A person whose game files are not known copies reads so once, in the room they host, and a
+    /// joiner in the room they join, once seated; the room stays open with no box over it, and the
+    /// other person is told nothing. Known files, or files still being read, say nothing.
+    #[test]
+    fn changed_files_are_told_once_and_refuse_nobody() {
+        let text = crate::known_files::warning(&crate::known_files::Differing {
+            unknown: vec![],
+            other: vec![world_builder::rule_files::Kind::Tables],
+        });
+        let text = text.expect("something differs");
+        let size = (1920, 1080);
+        let Some((mut host, mut joiner)) = ready_both(size) else { return };
+        let told = |s: &LanSession| s.chat.iter().filter(|l| **l == text).count();
+        host.tell_changed_files(None);
+        assert_eq!((told(&host), host.files_told), (0, false), "nothing yet");
+        for _ in 0..2 {
+            joiner.tell_changed_files(Some(&text));
+            frames(&mut [&mut host, &mut joiner], 3, size, &|_| false);
+        }
+        assert_eq!((told(&host), told(&joiner)), (0, 1), "the person alone, once");
+        assert!(joiner.modal.is_none(), "nothing to click");
+        assert!(seated(&joiner), "still in the room");
+        host.tell_changed_files(Some(&text));
+        assert_eq!(told(&host), 1);
+        assert!(matches!(host.network, Network::Hosting(_)), "still hosting");
+        host.frame(&[], size);
+        capture(&host, "port-lan-changed-files.bmp");
     }
 
     /// The game list's horizontal bar: its right arrow and its thumb move the header's columns,
