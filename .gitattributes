@@ -1,0 +1,3 @@
+# The same bytes on every system: the tests compare generated files with what the schemas give,
+# and Git for Windows would otherwise turn every line ending into two characters.
+* text=auto eol=lf
