@@ -15,6 +15,6 @@ game = "run --quiet --release --package app --"
 rustflags = ["-C", "link-arg=/STACK:8388608", "-C", "target-feature=+crt-static"]
 
 # Test threads need more stack than the default 2 MiB in the dev profile (opt-level 1): the
-# lockstep play tests step through large frames.
+# lockstep play tests and those of old saves step through large frames.
 [env]
-RUST_MIN_STACK = "67108864"
+RUST_MIN_STACK = "268435456"
