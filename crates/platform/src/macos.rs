@@ -1430,10 +1430,32 @@ mod tests {
     //! wheel and the middle button), with no window and no window server needed, read through
     //! the same messages `Window::poll` sends: so the bindings' signatures and AppKit's meaning
     //! of each field are checked without anyone at the keyboard.
+    //!
+    //! The program asks AppKit on its main thread alone; the tests have a thread each, so those
+    //! that ask it for an event take turns ([`at_app_kit`]).
 
     use super::{Id, Point, Sel, Selector, class, objc_msgSend, pooled, sel};
     use crate::{Button, Event};
+    use std::cell::Cell;
     use std::ffi::c_void;
+    use std::sync::{Mutex, PoisonError};
+
+    thread_local! {
+        /// Whether this thread has its turn at AppKit.
+        static HAS_TURN: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Runs `body` in a pool while no other test is at AppKit. The first event made has HIToolbox
+    /// register its types, with no lock of its own: two threads doing that at once crashed the
+    /// process in 3 of 42 runs (`TypeManager::Register` and `Retain`, 2026-12-26).
+    fn at_app_kit(body: impl FnOnce()) {
+        static TURN: Mutex<()> = Mutex::new(());
+        let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+        assert!(!HAS_TURN.replace(true), "one turn at a time, not one within another");
+        pooled(body);
+        assert!(HAS_TURN.replace(false), "the turn lasted as long as the pool");
+        drop(turn);
+    }
 
     /// The pointer's pending motion is taken up before every button's press and release, and
     /// before no motion or key: the order the poll keeps a confined click in.
@@ -1484,6 +1506,7 @@ mod tests {
     /// A key event of `kind` (down, up, or a modifier's change) with `flags`, typing
     /// `characters`, as `+[NSEvent keyEventWithType:...]` makes it.
     fn key(kind: u64, code: u16, flags: u64, characters: &str, repeat: bool) -> Id {
+        assert!(HAS_TURN.get(), "events are made in turn (`at_app_kit`)");
         let text = super::string(characters);
         let made = send!(class(b"NSEvent\0"),
             b"keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:\0",
@@ -1496,6 +1519,7 @@ mod tests {
 
     /// The Quartz event `quartz` as an `NSEvent` (none if it could not be made), released.
     fn from_quartz(quartz: *mut c_void) -> Option<Id> {
+        assert!(HAS_TURN.get(), "events are made in turn (`at_app_kit`)");
         if quartz.is_null() {
             return None;
         }
@@ -1510,7 +1534,7 @@ mod tests {
     /// up `KeyUp`; it types its characters, but not the arrows' private-use codes or Return.
     #[test]
     fn keys_become_downs_repeats_ups_and_text() {
-        pooled(|| {
+        at_app_kit(|| {
             let down = key(super::KEY_DOWN, 0, 0, "a", false);
             assert_eq!(send!(down, b"type\0"; u64), super::KEY_DOWN);
             assert_eq!(super::translate(down, super::KEY_DOWN, (0, 0)), Some(Event::KeyDown(0)));
@@ -1575,7 +1599,7 @@ mod tests {
     /// clear, left and right alike; Option is Alt; Command and Caps Lock are not reported.
     #[test]
     fn modifiers_go_down_and_up_by_their_flags() {
-        pooled(|| {
+        at_app_kit(|| {
             let cases = [
                 (56, super::SHIFT_FLAG, crate::KEY_SHIFT),
                 (60, super::SHIFT_FLAG, crate::KEY_SHIFT),
@@ -1603,8 +1627,9 @@ mod tests {
     /// move; the middle button is `Middle` and a fourth button nothing.
     #[test]
     fn mouse_buttons_and_moves_are_reported_where_they_are() {
-        pooled(|| {
+        at_app_kit(|| {
             let mouse = |kind: u64| -> Id {
+                assert!(HAS_TURN.get(), "events are made in turn (`at_app_kit`)");
                 let made = send!(class(b"NSEvent\0"),
                     b"mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:\0",
                     kind => u64, Point { x: 5.0, y: 6.0 } => Point, 0 => u64, 0.0 => f64,
@@ -1651,7 +1676,7 @@ mod tests {
     /// precise; the sign is the event's.
     #[test]
     fn the_wheel_turns_in_thousandths() {
-        pooled(|| {
+        at_app_kit(|| {
             // SAFETY: no event source; one wheel turned by whole lines (unit 1), then by pixels
             // (unit 0), as a trackpad scrolls.
             let lines = from_quartz(unsafe {

@@ -10,6 +10,7 @@
 //! unplugged; `tests::an_output_whose_device_goes_away_moves_to_the_default` takes a real one
 //! away), so Core Audio's word that the device died, or that the default output changed, has the
 //! watch look again after a fifth of a second rather than a second.
+//! Several outputs of the process may play on one device (`LISTENED`).
 
 use crate::output_watch::Watch;
 use std::collections::VecDeque;
@@ -204,6 +205,53 @@ fn listen_for_default_output() {
     assert!(LISTENING.is_completed(), "asked once, whatever the answer");
 }
 
+/// `kAudioHardwareIllegalOperationError`, which Core Audio answers to a listener it already has:
+/// the same function and client data on the same device.
+const ALREADY_LISTENING: i32 = i32::from_be_bytes(*b"nope");
+
+/// The device each output of the process listens to, one entry an output. Core Audio keeps one
+/// listener a device for all of them, and several outputs are open at once while a movie plays
+/// over the menus' or the game's sound; so the listener goes with the last of them and not
+/// with the first, which would leave the others without the word.
+static LISTENED: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+/// Listens for `device` to go away, on behalf of one output; whether Core Audio will say.
+/// `heard` takes no lock, so holding this one through the call blocks nothing.
+fn listen_to(device: u32) -> bool {
+    assert!(device != 0 && device != SYSTEM_OBJECT, "a device, not the system");
+    let mut listened = LISTENED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let address = global(DEVICE_IS_ALIVE);
+    // SAFETY: a listener with the signature Core Audio calls, and a static counter for its client
+    // data; called after it is removed, it would only count.
+    let status =
+        unsafe { AudioObjectAddPropertyListener(device, &address, heard, counter(&DEVICES_GONE)) };
+    // Asked even when the list has the device: a new one may have the number of one that went.
+    let listening = status == 0 || status == ALREADY_LISTENING;
+    if listening {
+        listened.push(device);
+    }
+    assert!(!listening || listened.contains(&device), "counted");
+    listening
+}
+
+/// One output that listened to `device` closes: the last one takes the listener with it.
+fn listen_no_more(device: u32) {
+    let mut listened = LISTENED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let at = listened.iter().position(|d| *d == device).expect("counted by `listen_to`");
+    let others = listened.iter().filter(|d| **d == device).count() - 1;
+    listened.swap_remove(at);
+    assert_eq!(listened.iter().filter(|d| **d == device).count(), others, "one output fewer");
+    if others == 0 {
+        let address = global(DEVICE_IS_ALIVE);
+        // SAFETY: the listener `listen_to` added, with the same address and client data; a device
+        // already gone answers with an error, which changes nothing.
+        unsafe {
+            AudioObjectRemovePropertyListener(device, &address, heard, counter(&DEVICES_GONE))
+        };
+    }
+    assert!(device != SYSTEM_OBJECT, "a device, not the system");
+}
+
 /// A device for an output to name rather than follow the default (a test's, which it takes
 /// away): its object id, and its unique id (a `CFStringRef`, alive while the output opens).
 #[derive(Debug, Clone, Copy)]
@@ -352,18 +400,8 @@ impl Output {
                 return Err(crate::Error::System);
             }
         }
-        output.listened = named.map(|device| device.id).or_else(default_output);
-        if let Some(device) = output.listened {
-            let address = global(DEVICE_IS_ALIVE);
-            // SAFETY: a listener with the signature Core Audio calls and no client data, removed
-            // in `drop`; called after that, it would only count.
-            let status = unsafe {
-                AudioObjectAddPropertyListener(device, &address, heard, counter(&DEVICES_GONE))
-            };
-            if status != 0 {
-                output.listened = None;
-            }
-        }
+        let device = named.map(|device| device.id).or_else(default_output);
+        output.listened = device.filter(|device| listen_to(*device));
         for _ in 0..BUFFERS {
             let mut buffer: *mut QueueBuffer = std::ptr::null_mut();
             // SAFETY: `queue` is the live queue made above; `buffer` receives the allocation.
@@ -376,6 +414,8 @@ impl Output {
             // waiting when the output is opened again.
             refill(output.user_data.cast_mut().cast(), output.queue, buffer);
         }
+        let primed = locked(shared).taken;
+        assert!(primed >= BUFFERS as u64, "every buffer is filled before the queue starts");
         // SAFETY: the queue is live and primed; null asks to start as soon as possible.
         let status = unsafe { AudioQueueStart(output.queue, std::ptr::null()) };
         if status != 0 {
@@ -391,12 +431,7 @@ impl Drop for Output {
         assert!(!self.queue.is_null(), "a live queue");
         assert!(!self.user_data.is_null(), "its reference, not yet released");
         if let Some(device) = self.listened {
-            let address = global(DEVICE_IS_ALIVE);
-            // SAFETY: the listener `open` added to the device, with the same address and client
-            // data; a device already gone answers with an error, which changes nothing.
-            unsafe {
-                AudioObjectRemovePropertyListener(device, &address, heard, counter(&DEVICES_GONE))
-            };
+            listen_no_more(device);
         }
         // SAFETY: the queue is live; disposing immediately stops its thread, so the callback
         // will not run again and the user data's reference can be released.
@@ -535,6 +570,14 @@ mod tests {
     use super::{Audio, AudioQueuePause, DEVICES_GONE, Device, FADE_FRAMES, Waiting};
     use std::ffi::c_void;
     use std::sync::atomic::Ordering;
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
+    /// The tests that take an output or a device away take turns: Core Audio's words are counted
+    /// for the whole process, so one test's word would have another's output opened again.
+    fn turn() -> MutexGuard<'static, ()> {
+        static TURN: Mutex<()> = Mutex::new(());
+        TURN.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 
     /// Samples play in order; where they run out the last frame falls to silence within the
     /// fade, and that counts as one underrun however long the silence lasts. Silence before
@@ -565,6 +608,7 @@ mod tests {
     /// leaves it) is opened again within a few seconds, and the samples waiting play on.
     #[test]
     fn a_stopped_output_is_opened_again() {
+        let _turn = turn();
         let Ok(mut audio) = Audio::open(44_100) else {
             eprintln!("no sound output here; skipping");
             return;
@@ -723,6 +767,22 @@ mod tests {
     /// most of it the opening), well before the watch's second, and plays the samples that waited.
     #[test]
     fn an_output_whose_device_goes_away_moves_to_the_default() {
+        let _turn = turn();
+        moves_to_the_default(false);
+    }
+
+    /// The same for an output that shared its device with another of the process, opened first and
+    /// closed before the device goes: a movie's sound and the game's. Core Audio has one listener
+    /// for both, which must stay for the one still open.
+    #[test]
+    fn an_output_still_hears_of_its_device_after_another_closed() {
+        let _turn = turn();
+        moves_to_the_default(true);
+    }
+
+    /// Takes a private device away from an output playing on it, one that `shared` it at first with
+    /// an output opened before it, and checks that it plays on, on the default device, in time.
+    fn moves_to_the_default(shared: bool) {
         let Some(default) = super::default_output() else {
             eprintln!("no sound output here; skipping");
             return;
@@ -732,8 +792,12 @@ mod tests {
             return;
         };
         let named = Device { id: device, unique_id };
+        let listened = |audio: &Audio| audio.output.as_ref().and_then(|o| o.listened);
+        let other = shared.then(|| Audio::open_on(44_100, Some(named)).expect("its own device"));
         let mut audio = Audio::open_on(44_100, Some(named)).expect("its own device");
-        assert_eq!(audio.output.as_ref().and_then(|o| o.listened), Some(device), "listened to");
+        assert_eq!(listened(&audio), Some(device), "listened to");
+        assert!(other.as_ref().is_none_or(|o| listened(o) == Some(device)), "and by the other");
+        drop(other);
         audio.push(&vec![0i16; 2 * 44_100]);
         let clock = crate::Clock::start().expect("a clock");
         while super::locked(&audio.shared).taken < 10 && clock.nanoseconds() < 2_000_000_000 {
@@ -750,12 +814,13 @@ mod tests {
         while clock.nanoseconds() - gone < 3_000_000_000 {
             std::thread::sleep(std::time::Duration::from_millis(10));
             audio.push(&[]);
-            if audio.output.as_ref().and_then(|o| o.listened) == Some(default) {
+            if listened(&audio) == Some(default) {
                 moved = Some(clock.nanoseconds() - gone);
                 break;
             }
         }
-        let moved = moved.expect("the output is opened again");
+        let state = (listened(&audio), audio.output.is_some(), super::words());
+        let moved = moved.unwrap_or_else(|| panic!("not opened again on {default}: {state:?}"));
         let taken = super::locked(&audio.shared).taken;
         std::thread::sleep(std::time::Duration::from_millis(200));
         audio.push(&[]);
